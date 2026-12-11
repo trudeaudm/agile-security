@@ -253,3 +253,27 @@ def test_server_fallback_is_recorded_and_unrescued_refusal_stops():
     )
     assert run.stop == "refusal"
     assert [d["how"] for d in run.declines] == ["server", None]
+
+
+def test_triage_retries_a_cut_off_reply_at_lower_effort(code):
+    from agile_audit.models import Candidate
+
+    def responder(call):
+        if call["effort"] == "high":
+            return reply(text('{"issues": [{"title": "unterminated'), stop_reason="max_tokens")
+        return json_reply({"issues": [], "dropped": []})
+
+    llm = ScriptedLLM({"triage": responder})
+    cand = Candidate(
+        id="C-1",
+        source="hunter",
+        title="t",
+        severity=Severity.HIGH,
+        bug_class="x",
+        locations=[Location(file="src/SimpleVault.sol")],
+        description="d",
+        impact="i",
+        attack_scenario="a",
+    )
+    triage(llm, code, load_tier("starter"), {}, [cand], [])
+    assert [c["effort"] for c in llm.calls] == ["high", "low"]
