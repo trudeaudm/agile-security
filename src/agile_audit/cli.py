@@ -1,0 +1,80 @@
+"""Command line entry point: `agile <command>`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+from .intake import IntakeError, check_tier, intake
+from .sandbox import make_sandbox
+from .static import compile_project, run_static
+from .tiers import load_tier
+
+
+def _workspace(arg: str | None) -> Path:
+    return Path(arg) if arg else Path(tempfile.mkdtemp(prefix="agile-"))
+
+
+def cmd_intake(args: argparse.Namespace) -> int:
+    ws = _workspace(args.workspace)
+    try:
+        info = intake(args.source, ws, scope=args.scope)
+        check_tier(info, load_tier(args.tier))
+    except IntakeError as e:
+        print(f"intake refused: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(info.model_dump(), indent=2))
+    return 0
+
+
+def cmd_static(args: argparse.Namespace) -> int:
+    ws = _workspace(args.workspace)
+    try:
+        info = intake(args.source, ws, scope=args.scope)
+    except IntakeError as e:
+        print(f"intake refused: {e}", file=sys.stderr)
+        return 2
+    sandbox = make_sandbox(ws)
+    build = compile_project(sandbox)
+    if not build.ok:
+        print("build failed:\n" + build.tail(), file=sys.stderr)
+        return 3
+    signals, logs = run_static(sandbox, info)
+    if not signals and logs.get("slither"):
+        print("slither log:\n" + logs["slither"], file=sys.stderr)
+    print(json.dumps([s.model_dump() for s in signals], indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="agile", description="Agile Security audit engine")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def common(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("source", help="local path, or git URL with optional @commit")
+        sp.add_argument(
+            "--scope", nargs="*", help="in-scope files or globs (default: scope.txt or src)"
+        )
+        sp.add_argument("--workspace", help="directory to fetch into (default: a temp dir)")
+
+    sp = sub.add_parser("intake", help="fetch code, measure it and check it fits a tier")
+    common(sp)
+    sp.add_argument("--tier", default="starter")
+    sp.set_defaults(func=cmd_intake)
+
+    sp = sub.add_parser("static", help="build in the sandbox and run static analysis")
+    common(sp)
+    sp.set_defaults(func=cmd_static)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

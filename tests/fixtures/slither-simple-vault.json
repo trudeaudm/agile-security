@@ -1,0 +1,455 @@
+{
+  "success": true,
+  "error": null,
+  "results": {
+    "detectors": [
+      {
+        "elements": [
+          {
+            "type": "function",
+            "name": "withdraw",
+            "source_mapping": {
+              "start": 438,
+              "length": 283,
+              "filename_relative": "src/SimpleVault.sol",
+              "filename_absolute": "/work/src/SimpleVault.sol",
+              "filename_short": "src/SimpleVault.sol",
+              "is_dependency": false,
+              "lines": [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25
+              ],
+              "starting_column": 5,
+              "ending_column": 6
+            },
+            "type_specific_fields": {
+              "parent": {
+                "type": "contract",
+                "name": "SimpleVault",
+                "source_mapping": {
+                  "start": 137,
+                  "length": 709,
+                  "filename_relative": "src/SimpleVault.sol",
+                  "filename_absolute": "/work/src/SimpleVault.sol",
+                  "filename_short": "src/SimpleVault.sol",
+                  "is_dependency": false,
+                  "lines": [
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    16,
+                    17,
+                    18,
+                    19,
+                    20,
+                    21,
+                    22,
+                    23,
+                    24,
+                    25,
+                    26,
+                    27,
+                    28,
+                    29,
+                    30,
+                    31
+                  ],
+                  "starting_column": 1,
+                  "ending_column": 2
+                }
+              },
+              "signature": "withdraw(uint256)"
+            }
+          },
+          {
+            "type": "node",
+            "name": "(ok,None) = msg.sender.call{value: amount}()",
+            "source_mapping": {
+              "start": 556,
+              "length": 48,
+              "filename_relative": "src/SimpleVault.sol",
+              "filename_absolute": "/work/src/SimpleVault.sol",
+              "filename_short": "src/SimpleVault.sol",
+              "is_dependency": false,
+              "lines": [
+                20
+              ],
+              "starting_column": 9,
+              "ending_column": 57
+            },
+            "type_specific_fields": {
+              "parent": {
+                "type": "function",
+                "name": "withdraw",
+                "source_mapping": {
+                  "start": 438,
+                  "length": 283,
+                  "filename_relative": "src/SimpleVault.sol",
+                  "filename_absolute": "/work/src/SimpleVault.sol",
+                  "filename_short": "src/SimpleVault.sol",
+                  "is_dependency": false,
+                  "lines": [
+                    18,
+                    19,
+                    20,
+                    21,
+                    22,
+                    23,
+                    24,
+                    25
+                  ],
+                  "starting_column": 5,
+                  "ending_column": 6
+                },
+                "type_specific_fields": {
+                  "parent": {
+                    "type": "contract",
+                    "name": "SimpleVault",
+                    "source_mapping": {
+                      "start": 137,
+                      "length": 709,
+                      "filename_relative": "src/SimpleVault.sol",
+                      "filename_absolute": "/work/src/SimpleVault.sol",
+                      "filename_short": "src/SimpleVault.sol",
+                      "is_dependency": false,
+                      "lines": [
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        11,
+                        12,
+                        13,
+                        14,
+                        15,
+                        16,
+                        17,
+                        18,
+                        19,
+                        20,
+                        21,
+                        22,
+                        23,
+                        24,
+                        25,
+                        26,
+                        27,
+                        28,
+                        29,
+                        30,
+                        31
+                      ],
+                      "starting_column": 1,
+                      "ending_column": 2
+                    }
+                  },
+                  "signature": "withdraw(uint256)"
+                }
+              }
+            },
+            "additional_fields": {
+              "underlying_type": "external_calls"
+            }
+          },
+          {
+            "type": "node",
+            "name": "balances[msg.sender] -= amount",
+            "source_mapping": {
+              "start": 674,
+              "length": 30,
+              "filename_relative": "src/SimpleVault.sol",
+              "filename_absolute": "/work/src/SimpleVault.sol",
+              "filename_short": "src/SimpleVault.sol",
+              "is_dependency": false,
+              "lines": [
+                23
+              ],
+              "starting_column": 13,
+              "ending_column": 43
+            },
+            "type_specific_fields": {
+              "parent": {
+                "type": "function",
+                "name": "withdraw",
+                "source_mapping": {
+                  "start": 438,
+                  "length": 283,
+                  "filename_relative": "src/SimpleVault.sol",
+                  "filename_absolute": "/work/src/SimpleVault.sol",
+                  "filename_short": "src/SimpleVault.sol",
+                  "is_dependency": false,
+                  "lines": [
+                    18,
+                    19,
+                    20,
+                    21,
+                    22,
+                    23,
+                    24,
+                    25
+                  ],
+                  "starting_column": 5,
+                  "ending_column": 6
+                },
+                "type_specific_fields": {
+                  "parent": {
+                    "type": "contract",
+                    "name": "SimpleVault",
+                    "source_mapping": {
+                      "start": 137,
+                      "length": 709,
+                      "filename_relative": "src/SimpleVault.sol",
+                      "filename_absolute": "/work/src/SimpleVault.sol",
+                      "filename_short": "src/SimpleVault.sol",
+                      "is_dependency": false,
+                      "lines": [
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        11,
+                        12,
+                        13,
+                        14,
+                        15,
+                        16,
+                        17,
+                        18,
+                        19,
+                        20,
+                        21,
+                        22,
+                        23,
+                        24,
+                        25,
+                        26,
+                        27,
+                        28,
+                        29,
+                        30,
+                        31
+                      ],
+                      "starting_column": 1,
+                      "ending_column": 2
+                    }
+                  },
+                  "signature": "withdraw(uint256)"
+                }
+              }
+            },
+            "additional_fields": {
+              "underlying_type": "variables_written",
+              "variable_name": "balances"
+            }
+          }
+        ],
+        "description": "Reentrancy in SimpleVault.withdraw(uint256) (src/SimpleVault.sol#18-25):\n\tExternal calls:\n\t- (ok,None) = msg.sender.call{value: amount}() (src/SimpleVault.sol#20)\n\tState variables written after the call(s):\n\t- balances[msg.sender] -= amount (src/SimpleVault.sol#23)\n\tSimpleVault.balances (src/SimpleVault.sol#6) can be used in cross function reentrancies:\n\t- SimpleVault.balances (src/SimpleVault.sol#6)\n\t- SimpleVault.deposit() (src/SimpleVault.sol#13-15)\n\t- SimpleVault.withdraw(uint256) (src/SimpleVault.sol#18-25)\n",
+        "markdown": "Reentrancy in [SimpleVault.withdraw(uint256)](src/SimpleVault.sol#L18-L25):\n\tExternal calls:\n\t- [(ok,None) = msg.sender.call{value: amount}()](src/SimpleVault.sol#L20)\n\tState variables written after the call(s):\n\t- [balances[msg.sender] -= amount](src/SimpleVault.sol#L23)\n\t[SimpleVault.balances](src/SimpleVault.sol#L6) can be used in cross function reentrancies:\n\t- [SimpleVault.balances](src/SimpleVault.sol#L6)\n\t- [SimpleVault.deposit()](src/SimpleVault.sol#L13-L15)\n\t- [SimpleVault.withdraw(uint256)](src/SimpleVault.sol#L18-L25)\n",
+        "first_markdown_element": "src/SimpleVault.sol#L18-L25",
+        "id": "8357c3f2e016a3c8a68d9a587fae763be9cd2cc6ff8167a9658d7ab8dc091108",
+        "check": "reentrancy-eth",
+        "impact": "High",
+        "confidence": "Medium",
+        "reference": "https://github.com/crytic/slither/wiki/Detector-Documentation#reentrancy-vulnerabilities-1"
+      },
+      {
+        "elements": [
+          {
+            "type": "variable",
+            "name": "newOwner",
+            "source_mapping": {
+              "start": 784,
+              "length": 16,
+              "filename_relative": "src/SimpleVault.sol",
+              "filename_absolute": "/work/src/SimpleVault.sol",
+              "filename_short": "src/SimpleVault.sol",
+              "is_dependency": false,
+              "lines": [
+                28
+              ],
+              "starting_column": 23,
+              "ending_column": 39
+            },
+            "type_specific_fields": {
+              "parent": {
+                "type": "function",
+                "name": "setOwner",
+                "source_mapping": {
+                  "start": 766,
+                  "length": 78,
+                  "filename_relative": "src/SimpleVault.sol",
+                  "filename_absolute": "/work/src/SimpleVault.sol",
+                  "filename_short": "src/SimpleVault.sol",
+                  "is_dependency": false,
+                  "lines": [
+                    28,
+                    29,
+                    30
+                  ],
+                  "starting_column": 5,
+                  "ending_column": 6
+                },
+                "type_specific_fields": {
+                  "parent": {
+                    "type": "contract",
+                    "name": "SimpleVault",
+                    "source_mapping": {
+                      "start": 137,
+                      "length": 709,
+                      "filename_relative": "src/SimpleVault.sol",
+                      "filename_absolute": "/work/src/SimpleVault.sol",
+                      "filename_short": "src/SimpleVault.sol",
+                      "is_dependency": false,
+                      "lines": [
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        11,
+                        12,
+                        13,
+                        14,
+                        15,
+                        16,
+                        17,
+                        18,
+                        19,
+                        20,
+                        21,
+                        22,
+                        23,
+                        24,
+                        25,
+                        26,
+                        27,
+                        28,
+                        29,
+                        30,
+                        31
+                      ],
+                      "starting_column": 1,
+                      "ending_column": 2
+                    }
+                  },
+                  "signature": "setOwner(address)"
+                }
+              }
+            }
+          },
+          {
+            "type": "node",
+            "name": "owner = newOwner",
+            "source_mapping": {
+              "start": 821,
+              "length": 16,
+              "filename_relative": "src/SimpleVault.sol",
+              "filename_absolute": "/work/src/SimpleVault.sol",
+              "filename_short": "src/SimpleVault.sol",
+              "is_dependency": false,
+              "lines": [
+                29
+              ],
+              "starting_column": 9,
+              "ending_column": 25
+            },
+            "type_specific_fields": {
+              "parent": {
+                "type": "function",
+                "name": "setOwner",
+                "source_mapping": {
+                  "start": 766,
+                  "length": 78,
+                  "filename_relative": "src/SimpleVault.sol",
+                  "filename_absolute": "/work/src/SimpleVault.sol",
+                  "filename_short": "src/SimpleVault.sol",
+                  "is_dependency": false,
+                  "lines": [
+                    28,
+                    29,
+                    30
+                  ],
+                  "starting_column": 5,
+                  "ending_column": 6
+                },
+                "type_specific_fields": {
+                  "parent": {
+                    "type": "contract",
+                    "name": "SimpleVault",
+                    "source_mapping": {
+                      "start": 137,
+                      "length": 709,
+                      "filename_relative": "src/SimpleVault.sol",
+                      "filename_absolute": "/work/src/SimpleVault.sol",
+                      "filename_short": "src/SimpleVault.sol",
+                      "is_dependency": false,
+                      "lines": [
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        11,
+                        12,
+                        13,
+                        14,
+                        15,
+                        16,
+                        17,
+                        18,
+                        19,
+                        20,
+                        21,
+                        22,
+                        23,
+                        24,
+                        25,
+                        26,
+                        27,
+                        28,
+                        29,
+                        30,
+                        31
+                      ],
+                      "starting_column": 1,
+                      "ending_column": 2
+                    }
+                  },
+                  "signature": "setOwner(address)"
+                }
+              }
+            }
+          }
+        ],
+        "description": "SimpleVault.setOwner(address).newOwner (src/SimpleVault.sol#28) lacks a zero-check on :\n\t\t- owner = newOwner (src/SimpleVault.sol#29)\n",
+        "markdown": "[SimpleVault.setOwner(address).newOwner](src/SimpleVault.sol#L28) lacks a zero-check on :\n\t\t- [owner = newOwner](src/SimpleVault.sol#L29)\n",
+        "first_markdown_element": "src/SimpleVault.sol#L28",
+        "id": "2bf930e10cd757135e499edafb41c3004ee58863228bbe614d28317674c0f60d",
+        "check": "missing-zero-check",
+        "impact": "Low",
+        "confidence": "Medium",
+        "reference": "https://github.com/crytic/slither/wiki/Detector-Documentation#missing-zero-address-validation"
+      }
+    ]
+  }
+}
