@@ -197,3 +197,26 @@ def test_run_suite_end_to_end_with_scripted_agents(tmp_path):
     saved = json.loads((tmp_path / "out" / "cases" / "smoke-eth-vault.json").read_text())
     assert saved["matches"][0]["finding"] is not None
     assert (tmp_path / "out" / "summary.md").exists()
+
+
+def test_model_call_stats_counts_declines_per_stage(tmp_path):
+    import json
+
+    from agile_audit.bench.score import merge_model_calls, model_call_stats
+
+    p = tmp_path / "calls.jsonl"
+    recs = [
+        {
+            "tag": "poc:F-1:t1",
+            "model": "b",
+            "stop_reason": "tool_use",
+            "response": [{"type": "fallback", "from": {"model": "a"}, "to": {"model": "b"}}],
+        },
+        {"tag": "poc:F-1:t2", "model": "b", "stop_reason": "tool_use", "fallbacks": []},
+        {"tag": "poc:F-2:t1", "model": "a", "stop_reason": "refusal", "fallbacks": []},
+        {"tag": "hunter:x#1:t1", "model": "s", "stop_reason": "tool_use", "fallbacks": []},
+    ]
+    p.write_text("\n".join(json.dumps(r) for r in recs))
+    st = model_call_stats(p)
+    assert st["poc"] == {"calls": 3, "declined": 2, "served": {"b": 2, "a": 1}}
+    assert merge_model_calls([st, st])["hunter"]["calls"] == 2

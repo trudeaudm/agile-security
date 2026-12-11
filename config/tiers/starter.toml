@@ -12,6 +12,7 @@ context = "claude-sonnet-5-5"
 hunter = "claude-sonnet-5-5"
 triage = "claude-haiku-5-5"
 poc = "claude-opus-5-5"
+poc_fallback = "claude-opus-4-8"  # if the poc model declines and the API fallback does not step in
 critic = "claude-opus-5-5"
 report = "claude-haiku-5-5"
 

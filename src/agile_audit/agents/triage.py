@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from ..llm import LLM
@@ -15,6 +16,9 @@ from .prompts import TRIAGE_SCHEMA, TRIAGE_TASK
 
 # Tool signals below this severity are not worth a triage slot.
 MIN_SIGNAL_SEVERITY = Severity.LOW
+
+
+log = logging.getLogger(__name__)
 
 
 def signal_candidates(signals: list[Signal]) -> list[Candidate]:
@@ -62,24 +66,35 @@ def triage(
     if not pool:
         return [], []
     by_id = {c.id: c for c in pool}
-    resp = llm.complete(
-        tag="triage",
-        model=tier.models.triage,
-        system=system_blocks(code),
-        messages=[
-            {
-                "role": "user",
-                "content": TRIAGE_TASK.format(
-                    system_model=format_model(system_model),
-                    candidates=json.dumps([_candidate_json(c) for c in pool], indent=1),
-                ),
-            }
-        ],
-        output_schema=TRIAGE_SCHEMA,
-        max_tokens=48000,
-        effort="high",
-    )
-    data = parse_json(resp.text)
+    messages = [
+        {
+            "role": "user",
+            "content": TRIAGE_TASK.format(
+                system_model=format_model(system_model),
+                candidates=json.dumps([_candidate_json(c) for c in pool], indent=1),
+            ),
+        }
+    ]
+    data = None
+    # A reply can run out of tokens (seen live: the model spent the whole allowance thinking
+    # and the JSON was cut off). Retry once at lower effort before giving up on the stage.
+    for attempt, effort in enumerate(("high", "low")):
+        resp = llm.complete(
+            tag="triage" if attempt == 0 else "triage:retry",
+            model=tier.models.triage,
+            system=system_blocks(code),
+            messages=messages,
+            output_schema=TRIAGE_SCHEMA,
+            max_tokens=48000,
+            effort=effort,
+        )
+        try:
+            data = parse_json(resp.text)
+            break
+        except (json.JSONDecodeError, ValueError, IndexError) as e:
+            log.warning("triage reply unusable (stop=%s): %s", resp.stop_reason, e)
+    if data is None:
+        raise RuntimeError("triage returned no usable reply after a retry")
     findings: list[Finding] = []
     for issue in data["issues"]:
         members = [by_id[i] for i in issue["candidate_ids"] if i in by_id]

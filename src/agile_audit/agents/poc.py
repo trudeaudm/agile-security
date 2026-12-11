@@ -18,7 +18,7 @@ from ..verify import run_forge_test, verify_poc
 from ..workspace import POC_DIR, clone_workspace
 from .codetools import CodeBase
 from .common import format_model, system_blocks
-from .loop import Tool, run_agent
+from .loop import AgentRun, Tool, run_agent
 from .prompts import POC_TASK
 
 log = logging.getLogger(__name__)
@@ -62,8 +62,10 @@ class PocAgent:
         self.last_pass = False
         self.source: str | None = None
         self.outcome = "gave_up"
+        self.submitted = False
         self.explanation = ""
         self.last_output = ""
+        self.run_info: AgentRun | None = None
 
     def _write(self, inp: dict[str, Any]) -> str:
         self.source = inp["content"]
@@ -87,6 +89,7 @@ class PocAgent:
 
     def _submit(self, inp: dict[str, Any]) -> str:
         self.outcome = inp["outcome"]
+        self.submitted = True
         self.explanation = inp["explanation"]
         return "Submitted."
 
@@ -121,7 +124,7 @@ class PocAgent:
             test_path=self.test_rel,
             max_runs=self.max_runs,
         )
-        run_agent(
+        self.run_info = run_agent(
             self.llm,
             tag=f"poc:{self.finding.id}",
             model=self.tier.models.poc,
@@ -130,6 +133,7 @@ class PocAgent:
             tools=tools,
             max_turns=self.max_runs * 3 + 6,
             effort="high",
+            fallback_model=self.tier.models.poc_fallback,
         )
 
 
@@ -160,7 +164,11 @@ def run_pocs(
         except Exception as e:  # one failed attempt must not stop the job
             log.warning("poc agent for %s failed: %s", f.id, e)
         f.poc_code = agent.source
-        claimed = agent.outcome == "confirmed" and agent.last_pass and agent.source
+        # A run can end without a submit (a refusal, the turn or time limit) right after the
+        # test passed. The verifier and critic judge the test, so a passing test still goes
+        # to them unless the agent itself said the bug is not exploitable.
+        said_yes = agent.outcome == "confirmed" or not agent.submitted
+        claimed = said_yes and agent.last_pass and agent.source
         verified = False
         output = agent.last_output
         if claimed:
@@ -175,6 +183,8 @@ def run_pocs(
             passed=verified,
             attempts=agent.runs,
             output_tail=output[-3000:],
+            models=agent.run_info.models if agent.run_info else [],
+            declines=agent.run_info.declines if agent.run_info else [],
         )
         f.verified = verified
         if verified:

@@ -7,6 +7,7 @@ scripted fake without touching agent code.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -36,6 +37,9 @@ class LLMResponse:
     stop_reason: str
     model: str
     usage: Usage = field(default_factory=Usage)
+    # Server-side fallbacks this turn: {"from": model, "to": model, "category": str | None}.
+    fallbacks: list[dict[str, Any]] = field(default_factory=list)
+    refusal_category: str | None = None  # set when stop_reason is "refusal"
 
     @property
     def text(self) -> str:
@@ -79,13 +83,28 @@ class CallLog:
             f.write(json.dumps(record, default=str) + "\n")
 
 
+def api_key_from_env() -> str | None:
+    """The engine's Claude API key.
+
+    AGILE_ANTHROPIC_API_KEY wins over ANTHROPIC_API_KEY: some hosts (Claude Code cloud
+    sessions among them) manage ANTHROPIC_* variables for their own use and do not pass
+    them through, so the engine can be given its key under its own name.
+    """
+    return os.environ.get("AGILE_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+
+
 class AnthropicLLM:
     def __init__(self, budget: Budget, log: CallLog | None = None, client: Any = None):
         import anthropic
 
         self.budget = budget
         self.log = log or CallLog(None)
-        self.client = client or anthropic.Anthropic(max_retries=4, timeout=600)
+        self.client = client or anthropic.Anthropic(
+            api_key=api_key_from_env(),
+            base_url=os.environ.get("AGILE_ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+            max_retries=4,
+            timeout=600,
+        )
 
     def complete(
         self,
@@ -138,12 +157,26 @@ class AnthropicLLM:
         )
         self.budget.charge(usage.cost_usd, tag)
         content = [b.to_dict() for b in resp.content]
+        fallbacks = [
+            {
+                "from": (b.get("from") or {}).get("model"),
+                "to": (b.get("to") or {}).get("model"),
+                "category": (b.get("trigger") or {}).get("category"),
+            }
+            for b in content
+            if b.get("type") == "fallback"
+        ]
+        details = getattr(resp, "stop_details", None)
+        refusal_category = getattr(details, "category", None) if details else None
         self.log.write(
             {
                 "tag": tag,
+                "requested_model": model,
                 "model": resp.model,
                 "request_id": getattr(resp, "_request_id", None),
                 "stop_reason": resp.stop_reason,
+                "refusal_category": refusal_category,
+                "fallbacks": fallbacks,
                 "usage": usage.__dict__,
                 "seconds": round(time.monotonic() - started, 2),
                 "messages_in": len(messages),
@@ -152,5 +185,10 @@ class AnthropicLLM:
             }
         )
         return LLMResponse(
-            content=content, stop_reason=resp.stop_reason or "", model=resp.model, usage=usage
+            content=content,
+            stop_reason=resp.stop_reason or "",
+            model=resp.model,
+            usage=usage,
+            fallbacks=fallbacks,
+            refusal_category=refusal_category,
         )

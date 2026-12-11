@@ -22,7 +22,7 @@ from ..sandbox import Sandbox, make_sandbox
 from ..tiers import load_tier
 from .dataset import Case
 from .match import heuristic_match, llm_match
-from .score import CaseScore, aggregate, score_case
+from .score import CaseScore, aggregate, model_call_stats, score_case
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +78,9 @@ def run_case(
         matches = llm_match(judge_llm, case.scored, result.findings)
     else:
         matches = heuristic_match(case.scored, result.findings)
-    return score_case(case, result.findings, matches, budget.spent_usd, time.time() - t0)
+    s = score_case(case, result.findings, matches, budget.spent_usd, time.time() - t0)
+    s.model_calls = model_call_stats(job_dir / "calls.jsonl")
+    return s
 
 
 def run_suite(
@@ -131,6 +133,27 @@ def _pct(x: float | None) -> str:
     return "n/a" if x is None else f"{x * 100:.0f}%"
 
 
+def refusal_lines(a: dict) -> list[str]:
+    """How often models declined, and how much of the result rests on the fallback model."""
+    lines = []
+    if a.get("poc_attempts"):
+        lines += [
+            f"Exploit step: {a['poc_attempts']} attempts; the first-choice model declined in "
+            f"{a['poc_declined']} ({a['poc_unrescued']} with no fallback taking over). "
+            f"{a['poc_confirmed']} exploits confirmed, {a['poc_confirmed_after_decline']} of "
+            "them written by the fallback model.",
+            "",
+        ]
+    calls = a.get("model_calls") or {}
+    if calls:
+        lines += ["| Stage | Calls | Declined | Served by |", "| --- | --- | --- | --- |"]
+        for stage, st in sorted(calls.items()):
+            served = ", ".join(f"{m} {n}" for m, n in sorted(st["served"].items()))
+            lines.append(f"| {stage} | {st['calls']} | {st['declined']} | {served} |")
+        lines.append("")
+    return lines
+
+
 def render_summary(summary: dict) -> str:
     a = summary["aggregate"]
     known = a["known_high"] + a["known_medium"]
@@ -158,6 +181,7 @@ def render_summary(summary: dict) -> str:
         )
         + ").",
         "",
+        *refusal_lines(a),
         "| Case | Known H/M | Found H/M | Recall | Reported | Precision | Confirmed | Cost | "
         "Minutes |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",

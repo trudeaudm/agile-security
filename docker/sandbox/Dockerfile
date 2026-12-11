@@ -6,7 +6,10 @@
 #
 # Build with docker/sandbox/build.sh, which passes a proxy and an extra CA certificate
 # through when the build machine needs them.
-FROM python:3.12-slim-bookworm
+# BASE_IMAGE can point at any Debian/Ubuntu image with python3 and venv, for build machines
+# that cannot pull from Docker Hub (see build.sh).
+ARG BASE_IMAGE=python:3.12-slim-bookworm
+FROM ${BASE_IMAGE}
 
 ARG FOUNDRY_VERSION=v1.5.1
 ARG SLITHER_VERSION=0.11.6

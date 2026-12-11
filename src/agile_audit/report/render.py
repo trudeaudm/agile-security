@@ -105,6 +105,7 @@ def _finding_md(num: str, f: Finding) -> str:
         lines += [
             f"**Exploit test** (`{f.poc.test_file}`, {status} in a clean run)",
             "",
+            *poc_provenance(f),
             "```solidity",
             f.poc_code.strip(),
             "```",
@@ -179,6 +180,20 @@ def render_markdown(d: ReportData) -> str:
     out += [f"| `{p}` | {n} |" for p, n in sorted(info.nsloc_by_file.items())]
     out += ["", "## Disclaimer", "", DISCLAIMER, ""]
     return "\n".join(out)
+
+
+def poc_provenance(f: Finding) -> list[str]:
+    """One line saying which model wrote the test when the first choice declined."""
+    if not f.poc or not f.poc.declines:
+        return []
+    d = f.poc.declines[0]
+    cat = f" ({d['category']} safeguard)" if d.get("category") else ""
+    if any(x["rescued_by"] for x in f.poc.declines):
+        by = ", ".join(f.poc.models) or d["rescued_by"]
+        text = f"Written by {by} after {d['model']} declined{cat}."
+    else:
+        text = f"{d['model']} declined{cat} before finishing; the test was checked as left."
+    return [f"_{text}_", ""]
 
 
 def findings_json(d: ReportData) -> dict[str, Any]:

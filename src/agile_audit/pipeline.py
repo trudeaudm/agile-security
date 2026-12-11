@@ -199,9 +199,13 @@ class Pipeline:
         saved = self._load("triage")
         if saved is not None:
             return [Finding.model_validate(f) for f in saved["findings"]]
-        res = self._run_stage(
-            "triage", lambda llm: triage(llm, code, self.tier, model, cands, signals)
-        )
+        try:
+            res = self._run_stage(
+                "triage", lambda llm: triage(llm, code, self.tier, model, cands, signals)
+            )
+        except RuntimeError as e:
+            log.error("triage failed: %s", e)
+            res = None
         if res is None:
             self._note("Triage could not run; findings were merged without model review.")
             findings, dropped = fallback_merge(cands), []

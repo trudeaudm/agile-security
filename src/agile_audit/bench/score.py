@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 from ..models import Evidence, Finding, Severity
 from .dataset import Case
@@ -23,6 +25,15 @@ class CaseScore:
     seconds: float = 0.0
     error: str | None = None
     matches: list[dict] = field(default_factory=list)
+    # Exploit step: attempts, attempts where a model declined at least once, and how many of
+    # the confirmed exploits were written after a decline (by the fallback model).
+    poc_attempts: int = 0
+    poc_declined: int = 0
+    poc_unrescued: int = 0
+    poc_confirmed: int = 0
+    poc_confirmed_after_decline: int = 0
+    # Per stage, from the call log: {"calls", "declined", "served": {model: calls}}.
+    model_calls: dict = field(default_factory=dict)
 
     @property
     def recall(self) -> float:
@@ -64,6 +75,17 @@ def score_case(
         f = by_id.get(m.finding_id)
         if f and f.evidence == Evidence.CONFIRMED:
             s.found_confirmed += 1
+    for f in findings:
+        if not f.poc:
+            continue
+        s.poc_attempts += 1
+        declined = bool(f.poc.declines)
+        rescued = any(d.get("rescued_by") for d in f.poc.declines)
+        s.poc_declined += declined
+        s.poc_unrescued += declined and not rescued
+        if f.evidence == Evidence.CONFIRMED:
+            s.poc_confirmed += 1
+            s.poc_confirmed_after_decline += declined
     reported = [f for f in findings if f.severity.at_least(Severity.MEDIUM)]
     s.reported = len(reported)
     s.reported_matched = sum(1 for f in reported if f.id in matched_findings)
@@ -90,6 +112,46 @@ def aggregate(scores: list[CaseScore]) -> dict:
         "recall": round((fh + fm) / (kh + km), 4) if kh + km else None,
         "precision": round(rep_m / rep, 4) if rep else None,
         "found_confirmed": sum(s.found_confirmed for s in ok),
+        "poc_attempts": sum(s.poc_attempts for s in ok),
+        "poc_declined": sum(s.poc_declined for s in ok),
+        "poc_unrescued": sum(s.poc_unrescued for s in ok),
+        "poc_confirmed": sum(s.poc_confirmed for s in ok),
+        "poc_confirmed_after_decline": sum(s.poc_confirmed_after_decline for s in ok),
+        "model_calls": merge_model_calls([s.model_calls for s in ok]),
         "cost_usd": round(sum(s.cost_usd for s in scores), 2),
         "hours": round(sum(s.seconds for s in scores) / 3600, 2),
     }
+
+
+def model_call_stats(calls_jsonl: Path) -> dict:
+    """Per stage: calls, declines (API fallbacks plus refusals) and which models served them."""
+    out: dict = {}
+    if not calls_jsonl.exists():
+        return out
+    for line in calls_jsonl.read_text().splitlines():
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        stage = str(rec.get("tag", "?")).split(":")[0]
+        st = out.setdefault(stage, {"calls": 0, "declined": 0, "served": {}})
+        st["calls"] += 1
+        fallbacks = rec.get("fallbacks")
+        if fallbacks is None:  # logs written before fallbacks were recorded
+            fallbacks = [b for b in rec.get("response") or [] if b.get("type") == "fallback"]
+        st["declined"] += len(fallbacks) + (rec.get("stop_reason") == "refusal")
+        model = rec.get("model") or "?"
+        st["served"][model] = st["served"].get(model, 0) + 1
+    return out
+
+
+def merge_model_calls(items: list[dict]) -> dict:
+    out: dict = {}
+    for item in items:
+        for stage, st in (item or {}).items():
+            o = out.setdefault(stage, {"calls": 0, "declined": 0, "served": {}})
+            o["calls"] += st.get("calls", 0)
+            o["declined"] += st.get("declined", 0)
+            for m, n in st.get("served", {}).items():
+                o["served"][m] = o["served"].get(m, 0) + n
+    return out

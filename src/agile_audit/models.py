@@ -95,6 +95,9 @@ class PocResult(BaseModel):
     passed: bool
     attempts: int
     output_tail: str = ""
+    models: list[str] = []  # models that wrote the test, in order
+    # Turns a model declined: {"turn", "model", "category", "rescued_by", "how"}.
+    declines: list[dict] = []
 
 
 class Finding(BaseModel):
