@@ -35,10 +35,16 @@ def intake(
     workspace: Path,
     scope: list[str] | None = None,
     install_deps: bool = True,
+    subdir: str | None = None,
 ) -> ProjectInfo:
-    """Fetch the code into workspace and describe it. Executes no project code."""
-    workspace = Path(workspace)
-    commit = fetch(spec, workspace)
+    """Fetch the code into workspace and describe it. Executes no project code.
+
+    subdir: the project root inside the repository, for monorepos.
+    """
+    commit = fetch(spec, Path(workspace))
+    workspace = Path(workspace) / subdir if subdir else Path(workspace)
+    if not workspace.is_dir():
+        raise IntakeError(f"{subdir} is not a folder in the repository")
     if install_deps:
         install_js_dependencies(workspace)
     info = analyze(workspace, scope=scope, commit=commit, origin=spec)

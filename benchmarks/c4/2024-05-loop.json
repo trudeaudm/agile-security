@@ -1,0 +1,36 @@
+{
+ "id": "c4-2024-05-loop",
+ "source": "https://github.com/code-423n4/2024-05-loop@20d9013a93a1ba98154198d6cf3c63f73ab95658",
+ "scope": [
+  "src/PrelaunchPoints.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-05-loop-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Availability of deposit invariant can be bypassed",
+   "locations": [
+    {
+     "file": "src/PrelaunchPoints.sol",
+     "start_line": 262,
+     "end_line": 262
+    },
+    {
+     "file": "src/PrelaunchPoints.sol",
+     "start_line": 324,
+     "end_line": 324
+    },
+    {
+     "file": "src/PrelaunchPoints.sol",
+     "start_line": 249,
+     "end_line": 249
+    }
+   ],
+   "description": "### Impact\n\nOne of the main invariants stated in the audit is the following:\n\n> Deposits are active up to the lpETH contract and lpETHVault contract are set\n\nHowever, there are currently two ways this invariant can be broken, allowing users to gain lpETH without explicitly locking tokens before contracts are set.\n\n1.  Sandwich a call to `convertAllETH` by  front-running to directly donate ETH and then back-running to claim lpETH via multiple lock positions\n\n2.  Bundle a transaction of donation and claiming with a previously locked position of wrapped LRT\n\nThis bypasses the `onlyBeforeDate(loopActivation)` modifier included in all lock functions. It also potentially allows no cap in lpETH minted and also discourages users from locking ETH in the `PrelaunchPoints.sol` contract before contract addresses are set (i.e. `loopActivation` is assigned).\n\n### Proof of Concept\n\n**Scenario 1**\n\nBundle a transaction of donation and claiming with a previously locked position of wrapped LRT. User can execute the following in one transaction, assuming the user previously has a locked position with any of the allowed LRTs.\n\n1.  Donate ETH directly to contract.\n2.  Call `claim()/claimAndStake()`, claiming all tokens, this swaps users wrapped LRT to ETH via `_fillQuote`.\n3.  Since `claimedAmount` is set as `address(this).balance` here, `claimedAmount`is computed as the addition of ETH receive from LRT swapped + user donated ETH.\n4.  `claimedAmount` worth of lpETH is subsequently claimed/staked ",
+   "url": "https://github.com/code-423n4/2024-05-loop-findings/issues/33"
+  }
+ ],
+ "notes": ""
+}

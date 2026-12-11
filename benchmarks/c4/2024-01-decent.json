@@ -1,0 +1,205 @@
+{
+ "id": "c4-2024-01-decent",
+ "source": "https://github.com/code-423n4/2024-01-decent@5d1962143ee566e7f9354b735bff3492b8f82761",
+ "scope": [
+  "src/UTB.sol",
+  "src/UTBExecutor.sol",
+  "src/UTBFeeCollector.sol",
+  "src/bridge_adapters/BaseAdapter.sol",
+  "src/bridge_adapters/DecentBridgeAdapter.sol",
+  "src/bridge_adapters/StargateBridgeAdapter.sol",
+  "src/swappers/SwapParams.sol",
+  "src/swappers/UniSwapper.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-01-decent-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Anyone can update the address of the Router in the DcntEth contract to any address they would like to set.",
+   "locations": [
+    {
+     "file": "DcntEth.sol"
+    },
+    {
+     "file": "DecentEthRouter.sol"
+    }
+   ],
+   "description": "By allowing anybody to set the address of the Router contract to any address they want to set it allows malicious users to get access to the mint and burn functions of the DcntEth contract.\n\n### Proof of Concept\n\nThe `DcntEth::setRouter() function` has not an access control to restrict who can call this function. This allows anybody to set the address of the router contract to any address they'd like to set it.\n\n> DcntEth.sol\n\nThe functions `DcntEth::mint() function` & `DcntEth::burn() function` can be called only by the router contract.\n\n> DcntEth.sol\n\nA malicious user can set the address of the router contract to an account of their own and:\n\n1.  Gain access to mint unlimited amounts of DcntEth token, which could be used to disrupt the crosschain accounting mechanism, or to steal the deposited weth in the DecentEthRouter contract.\n2.  Burn all the DcntEth tokens that were issued to the DecentEthRouter contract when liquidity providers deposited their WETH or ETH into it.\n3.  Cause a DoS to the add and remove liquidity functions of the DecentEthRouter contract. All of these functions end up calling the `DcntEth::mint() function` or the `DcntEth::burn() function`, if the router address is set to be different than the address of the DecentEthRouter, all the calls made from the DecentEthRouter to the DcnEth contract will revert.\n\n> DecentEthRouter.sol\n\n### Recommended Mitigation Steps\n\nMake sure to add an Acess Control mechanism to limit who can set the address of the Router in",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/721"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "Due to missing checks on minimum gas passed through LayerZero, executions can fail on the destination chain",
+   "locations": [
+    {
+     "file": "DecentEthRouter.sol"
+    }
+   ],
+   "description": "In LayerZero, the destination chain's function call requires a specific gas amount; otherwise, it will revert with an out-of-gas exception. It falls under the responsibility of the User Application to ensure that appropriate limits are established. These limits guide relayers in specifying the correct gas amount on the source chain, preventing users from inputting insufficient values for gas.\n\nThe contract logic in `DecentEthRouter`, assumes that a user will first get their estimated fees through `estimateSendAndCallFee()` and pass it as an argument in either `bridge()` or `bridgeWithPayload()` to be added to the calculation together with the hardcoded `GAS_FOR_RELAY` so that it can be passed as the adapter params when `CommonOFT.LzCallParams` is called, although this is not enforced and is left on the user's responsibility.\n\nA user can pass an arbitrary value as the `_dstGasForCall` argument to be added to the hardcoded `GAS_FOR_RELAY` fee, thus sending less gas than required which can lead to out-of-gas exceptions.\n\nOnce the message is received by destination, the message is considered delivered (transitioning from INFLIGHT to either SUCCESS or STORED), even though it threw an out-of-gas error.\n\nAny uncaught errors/exceptions (including out-of-gas) will cause the message to transition into STORED. A STORED message will block the delivery of any future message from source to all destination on the same destination chain and can be retried until the message becomes SUCCESS.\n\n",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/525"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "When `DecentBridgeExecutor.execute` fails, funds will be sent to a random address",
+   "locations": [
+    {
+     "file": "src/UTB.sol",
+     "start_line": 259,
+     "end_line": 259
+    },
+    {
+     "file": "src/UTB.sol",
+     "start_line": 289,
+     "end_line": 289
+    },
+    {
+     "file": "src/bridge_adapters/DecentBridgeAdapter.sol",
+     "start_line": 117,
+     "end_line": 117
+    }
+   ],
+   "description": "When the `DecentBridgeExecutor._executeWeth/_executeEth` target call fails, a refund is issued to the `from` address.\n\nHowever, this address is wrongly set, so those refunds will be permanently lost.\n\n### Proof of Concept\n\n`UTB.bridgeAndExecute` (Link) calls `DecentBridgeAdapter.bridge` (Link), which calls `DecentEthRouter.bridgeWithPayload` (Link), where the payload is constructed (Link):\n\nInside `_getCallParams` the `from` address is the `msg.sender`, i.e. the `DecentBridgeAdapter` address on the source chain (Link):\n\nAfter the payload is constructed, `DecentEthRouter` sends the message:\n\nFinally, on the destination chain, `DecentEthRouter` will receive the message (Link):\n\nAt the end of this function, the `executor` is invoked with the same `_from` address:\n\nFinally, this is the `execute` function in `DecentBridgeExecutor` (Link):\n\nBoth `_executeWeth` and `_executeEth` have the same issue and funds will be lost when the target call fails, for example `_executeEth` (Link):\n\nNow, `DecentBridgeAdapter` as a refund address seems wrong, as I disclosed in another issue, but let's suppose that it isn't, as it's possible to prove both scenarios.\n\nAs proof by contradiction, funds should be sent to `DecentBridgeAdapter`, and this would be a non-issue if these contracts are deployed with `CREATE2`, as they would have the same address. But they are not deployed like that.\n\nThere is hard evidence that they have different addresses, for example, these are the addresses for `DcntEth` and",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/436"
+  },
+  {
+   "id": "H-04",
+   "severity": "high",
+   "title": "Users will lose their cross-chain transaction if the destination router do not have enough WETH reserves.",
+   "locations": [
+    {
+     "file": "src/bridge_adapters/DecentBridgeAdapter.sol",
+     "start_line": 117,
+     "end_line": 117
+    }
+   ],
+   "description": "When the DecentEthRouter receives the dcntEth OFT token from a cross-chain transaction, if the WETH balance of the destination router is less than amount of dcntEth received (this could be due to the router receiving more cross-chain transactions than than sending cross-chain transactions which depletes its WETH reserves), then the dcntEth will get transferred to the address specified by `_to`.\n\nDecentEthRouter.sol#L266-L281\n\nThis dcntEth is sent to the user so that they can either redeem the WETH / ETH from the router once the WETH balance is refilled or send it back to the source chain to redeem back the WETH.\n\nThe problem is that if the msgType != MT_ETH_TRANSFER, then the `_to` address is not the user, it is instead the target meant to be called by the destination chain's bridge executor (if the source chain uses a decent bridge adapter, the target is always the destination chain's bridge adapter which does not have a way to withdraw the dcntEth).\n\nThe following snippet shows what occurs in the bridge executor (`_executeEth` omitted as it does largely the same thing as `_executeWeth`):\n\nDecentBridgeExecutor.sol#L24-L82\n\nTherefore, once the dcntEth is transferred to the execution target (which is almost always the destination chain bridge adapter, see Appendix for the code walkthrough). The user cannot do anything to retrieve the dcntEth out of the execution target, so the cross-chain transaction is lost.\n\n### Recommended Mitigation Steps\n\nPass a destination chain refund a",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/59"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Permanent loss of tokens if swap data gets outdated",
+   "locations": [
+    {
+     "file": "stargatecomposer.sol"
+    }
+   ],
+   "description": "While sending funds through `StargateBridgeAdapter`, the user passes the swap data as a parameter. The flow is stargate sending tokens on the receiving chain into the `StargateBridgeAdapter` and executing `sgReceive`.\n\nThe issue here is that `sgReceive` will fail if the swap data gets outdated, but this is not going to make the whole transaction revert.\n\nStargate will still send the tokens to the `StargateBridgeAdapter`, and if the `sgReceive` fails, the swap will be cached for later execution.\nSee `StargateComposer` logic here: .\n\nNow, tokens will be left sitting in the `StargateBridgeAdapter` contract, and since the user can only retry the transaction with the same swap data, the tokens will be stuck forever.\n\nThe impact is loss of transferred tokens for the user.\n\n### Proof of Concept\n\nConsider the following flow:\n\n1.  User invokes `StargateBridgeAdapter:bridge()` function as part of the whole flow of calling `UTB:bridgeAndExecute()` function.\n2.  He is passing the swapData parameters to the remote chain.\n3.  `StargateComposer` first transfers the tokens to the `StargateBridgeAdapter` contract.\n4.  After that the `StargateBridgeAdapter:sgReceive()` function is executed.\n5.  It then calls `UTB:receiveFromBridge` that tries to execute the swap.\n6.  If the swap fails, which can frequently occur due to the fact that the swap data is outdated, most commonly minimum amount out gets outdated.\n7.  The whole payload gets stored inside the `StargateComposer` contract, and the tokens",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/665"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Users can use the protocol freely without paying any fees by calling the `DecentEthRouter::bridgeWithPayload()` function directly.",
+   "locations": [
+    {
+     "file": "src/UTB.sol",
+     "start_line": 259,
+     "end_line": 274
+    },
+    {
+     "file": "src/UTB.sol",
+     "start_line": 228,
+     "end_line": 251
+    },
+    {
+     "file": "src/UTB.sol",
+     "start_line": 282,
+     "end_line": 301
+    },
+    {
+     "file": "src/bridge_adapters/DecentBridgeAdapter.sol",
+     "start_line": 81,
+     "end_line": 125
+    }
+   ],
+   "description": "### The execution flow of `bridgeAndExecute` function\n\nTo understand the vulnerability, we need to understand the execution flow of the `bridgeAndExecute()` function, at least a small portion of it.\n\nWhen the user wants to bridge tokens of him and execute an action on another chain, he will need to execute the `UTB::bridgeAndExecute()` function.\n\nSuppose the user exists in Polygon, he has USDC and he wants to mint an NFT in Optimism which costs 1000 DAI. What will happen is that the protocol will first, in polygon, swap the user's USDC with WETH, then bridge the WETH to Optimism, then swap the WETH with DAI and then execute the arbitrary call the user wants to execute, which will be to mint the NFT in exchange for the resulting 1000 DAI from the post-bridge swap operation.\n\nWhen this function is called, the following will happen:\n\n1.  Step 1: When the user calls the `UTB::bridgeAndExecute()` function, it will do three things: first, it will collect the fees by calling the `UTBFeeCollector:collectFees()` function, secondly, it will conduct the pre-bridge swap operation (occurs in the source destination), it will swap the user's USDC to WETH. thirdly, it will modify the `swapInstructions` which the user supplied to prepare for the post-bridge swap. Then after all of the 3 operations take place, it will invoke the `UTB::callBridge()` function.\n\n2.  Step 2: In the `UTB::callBridge()` function, some approvals are granted to the `DecentBridgeAdapter` contract, and then the it will ",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/647"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "Missing access control on UTB:receiveFromBridge allows UTB swaps to be executed without spending bridge fees while bypassing fee/swap instruction signature verification",
+   "locations": [
+    {
+     "file": "src/UTB.sol",
+     "start_line": 311,
+     "end_line": 311
+    },
+    {
+     "file": "src/UTB.sol",
+     "start_line": 134,
+     "end_line": 134
+    },
+    {
+     "file": "src/UTB.sol",
+     "start_line": 228,
+     "end_line": 228
+    },
+    {
+     "file": "src/UTBFeeCollector.sol",
+     "start_line": 44,
+     "end_line": 44
+    },
+    {
+     "file": "src/UTB.sol",
+     "start_line": 115,
+     "end_line": 115
+    },
+    {
+     "file": "src/UTB.sol",
+     "start_line": 266,
+     "end_line": 266
+    },
+    {
+     "file": "src/UTBExecutor.sol",
+     "start_line": 19,
+     "end_line": 19
+    },
+    {
+     "file": "test/UTBExactOutRoutesTestEth2Eth.t.sol",
+     "start_line": 31,
+     "end_line": 31
+    }
+   ],
+   "description": "Users can abuse the public `UTB:receiveFromBridge` function's lack of access control to directly call the internal `UTB:_swapAndExecute` function.\n\nThis bypasses the `UTB:retrieveAndCollectFees` modifier, which is used to collect fees from UTB users and validate fee and swap instructions via `UTBFeeCollector:collectFees` in all other public swap/bridge functions (namely `UTB:swapAndExecute` and `UTB:bridgeAndExecute`).\n\nThis allows users to execute inter-chain swaps without spending bridge fees, using instructions that have not been signed by a validator key. Unsigned additional payloads can also be included in the swap instruction's `payload` element, which would then be executed by the `UTBExecutor:execute` function.\n\n### Root Cause\n\n### Missing access control in `UTB:receiveFromBridge`\n\n`UTB:receiveFromBridge` is likely missing an access control modifier.\n\nNote that the missing modifier may not be the \\[`UTB:retrieveAndCollectFees`] modifier, as this modifier is understood to be intended for checking the UTB swap/bridge instructions on the source chain. Refer to the remedial suggestions for an alternate means of access control.\n\n**`UTB:receiveFromBridge`**\n\n**`UTBFeeCollector:collectFees`**\n\n**`UTBExecutor:execute`**\n\n### Proof of Concept\n\nThe following Forge PoC test suite includes the following tests which demonstrates this issue, against a UTB/decent-bridge deployment on the Arbitrum and Polygon network chains, deployed via the provided helper functions in the repo test",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/590"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "Potential loss of capital due to fixed fee calculations",
+   "locations": [
+    {
+     "file": "src/bridge_adapters/StargateBridgeAdapter.sol",
+     "start_line": 207,
+     "end_line": 207
+    },
+    {
+     "file": "src/bridge_adapters/StargateBridgeAdapter.sol",
+     "start_line": 188,
+     "end_line": 188
+    }
+   ],
+   "description": "The `StargateBridgeAdapter` relies on a fixed fee calculation (0.06% of the current Stargate fee), but as explained in the Stargate documentation, fees can be automatically adjusted to meet demand. (here)\n\nThis reward can be adjusted (StargateFeeLibraryV02.sol#L68) to “To incentivize users to conduct swaps that ‘refill’ native asset balances”.\nA problem arises because the `StargateBridgeAdapter` doesn't account for this variable fee.\n\nThen the callback function (triggered on the target chain) will receive a token amount greater than `amountIn`. StargateBridgeAdapter.sol#L207\n\nAs you can see, here the difference between the received amount StargateBridgeAdapter.sol#L188 and `swapParams.amountIn` gets lost in the adapter.\n\n### Recommended Mitigation Steps\n\nIt’s recommended approve the `amountLD` instead of the `swapParams.amountIn` . This way, all token received during the callback will be transfered.\n\n<Details>\n\n</details>\n\n***",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/520"
+  },
+  {
+   "id": "M-05",
+   "severity": "medium",
+   "title": "DecentEthRouter.sol#_bridgeWithPayload() - Any refunded ETH (native token) will be refunded to the DecentBridgeAdapter, making them stuck",
+   "locations": [
+    {
+     "file": "DecentBridgeAdapter.sol"
+    }
+   ],
+   "description": "### Impact\n\nThe current flow of swapping and bridging tokens using the `DecentBridgeAdapter` looks like so:\n\n`bridgeAndExecute` inside `UTB` is called, passing in the `bridgeId` of the `DecentBridgeAdapter`.\n\nThis then makes a call to `callBridge`, which will call `bridge` on the `DecentBridgeAdapter`.\n\n`DecentBridgeAdapter` then makes a call to the `bridgeWithPayload` inside `DecentEthRouter`.\n\n`bridgeWithPayoad` calls the internal function `_bridgeWithPayload` which starts the call to LZ and the bridging process itself.\n\nWhen we are using LZ, we have to specify `LzCallParams`. The struct holds several things, but importantly it holds the `refundAddress`\n\nYou'll notice that the `refundAddress` is specified as `msg.sender`, in this case `msg.sender` is the `DecentBridgeAdapter` since that's the address that made the call to `DecentEthRouter`.\n\nThe `refundAddress` is used for refunding any excess native tokens (in our case) that are sent to LZ in order to pay for the gas. The excess will be refunded on the source chain.\n\nBasically if you send 0.5 ETH to LZ for gas and LZ only needs 0.1ETH, then 0.4ETH will be sent to the `refundAddress`.\n\nThe problem here is, that the `DecentBridgeAdapter` has no way of retrieving the funds, as it doesn't implement any withdraw functionality whatsoever.\n\nThe protocol team even stated in the README.\n\n> Fund Accumulation: Other than the UTBFeeCollector, and DcntEth, the contracts are not intended to hold on to any funds or unnecessary approvals.",
+   "url": "https://github.com/code-423n4/2024-01-decent-findings/issues/262"
+  }
+ ],
+ "notes": ""
+}

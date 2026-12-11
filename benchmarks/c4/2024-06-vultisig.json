@@ -1,0 +1,141 @@
+{
+ "id": "c4-2024-06-vultisig",
+ "source": "https://github.com/code-423n4/2024-06-vultisig@befb1b11702a26ad0018308ef6e82b73683fe1d6",
+ "scope": [
+  "hardhat-vultisig/contracts/Vultisig.sol",
+  "hardhat-vultisig/contracts/Whitelist.sol",
+  "hardhat-vultisig/contracts/extensions/VultisigWhitelisted.sol",
+  "hardhat-vultisig/contracts/oracles/uniswap/UniswapV3Oracle.sol",
+  "hardhat-vultisig/contracts/oracles/uniswap/uniswapv0.8/FullMath.sol",
+  "hardhat-vultisig/contracts/oracles/uniswap/uniswapv0.8/OracleLibrary.sol",
+  "hardhat-vultisig/contracts/oracles/uniswap/uniswapv0.8/TickMath.sol",
+  "src/ILOManager.sol",
+  "src/ILOPool.sol",
+  "src/base/ILOPoolImmutableState.sol",
+  "src/base/ILOVest.sol",
+  "src/base/ILOWhitelist.sol",
+  "src/base/Initializable.sol",
+  "src/base/LiquidityManagement.sol",
+  "src/base/Multicall.sol",
+  "src/base/PeripheryPayments.sol",
+  "src/libraries/ChainId.sol",
+  "src/libraries/LiquidityAmounts.sol",
+  "src/libraries/PoolAddress.sol",
+  "src/libraries/PositionKey.sol",
+  "src/libraries/SqrtPriceMathPartial.sol",
+  "src/libraries/TransferHelper.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-06-vultisig-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Most users won't be able to claim their share of Uniswap fees",
+   "locations": [
+    {
+     "file": "src/ILOPool.sol",
+     "start_line": 246,
+     "end_line": 247
+    },
+    {
+     "file": "src/ILOPool.sol",
+     "start_line": 252,
+     "end_line": 260
+    }
+   ],
+   "description": "Users should be able to claim Uniswap fees for their current liquidity position regardless of their pending vestings, or cliff. But most users won't be able to claim those Uniswap fees.\n\nIt is also possible that they won't be able to claim their vesting if they accumulate sufficient unclaimed Uniswap fees.\n\n### Vulnerability Details\n\nThe root issue is that the `claim()` function collects ALL the owed tokens at once, including the ones from the burnt liquidity, but also the fees corresponding to ALL positions:\n\nThen the platform fees are sent alongside the Uniswap fees from the users that still didn't claim `amountCollected - amount`:\n\nThe next time a user calls `claim()`, `pool.collect()` will not contain any Uniswap fees as all of them have already been claimed and sent to the first claimer and the rest to the fee taker. If the platform fees are enough to cover the owed fees for the claiming user, the transaction might succeed (this may be possible if the burnt liquidity is enough).\n\nAs time passes, more fees will be accumulated, and when Uniswap fees `>` platform fees, the transaction will also revert even for unclaimed vestings with liquidity to burn. In addition, in most cases after the initial vesting, users won't be able to claim Uniswap fees, as no fees will be collected, and the contract doesn't hold those assets (they have been sent to the fee taker).\n\n### Proof of Concept\n\nThis POC shows how after one user claims their share of the fees, there are no more fee tokens",
+   "url": "https://github.com/code-423n4/2024-06-vultisig-findings/issues/43"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "Vultisig whitelisting can be bypassed by anyone",
+   "locations": [
+    {
+     "file": "hardhat-vultisig/contracts/Whitelist.sol",
+     "start_line": 216,
+     "end_line": 216
+    },
+    {
+     "file": "hardhat-vultisig/contracts/Whitelist.sol",
+     "start_line": 38,
+     "end_line": 39
+    }
+   ],
+   "description": "Whitelist launch will be bricked. Anyone can buy tokens, and also bypass the 3 ETH limit by buying via other non-whitelisted accounts. This will have an impact on price and ruin the opportunities of legit whitelisted users.\n\nHere's a diagram on the timelines of the launch. \"WL Launch\" is the affected phase.\n\n### Vulnerability Details\n\nThe `checkWhitelist()` function makes an erroneous check here:\n\n`_allowedWhitelistIndex` is the max index allowed, and works as a limit, not a whitelist flag. Once it is set (which must happen for all whitelists), any non-whitelisted user can bypass it. This is because `_whitelistIndex[to]` will be `0`, and `_whitelistIndex[to] > _allowedWhitelistIndex` will never revert (`0 > 1000`, for example).\n\n### Proof of Concept\n\n1. Add this test to `/2024-06-vultisig/hardhat-vultisig/test/unit/Whitelist.ts`.\n2. Run the test `npx hardhat test`.\n\n### Recommended Mitigation Steps\n\nPrevent non-whitelisted users to bypass the whitelist:\n\n### Assessed type\n\nInvalid Validation\n\n**wewecalibrate (Vultisig) confirmed**\n\n**0xsomeone (judge) commented:**\n > The Warden and its duplicates outline how the whitelist mechanism in the `Whitelist::checkWhitelist` function is invalid and will treat every user as initialized by default.\n> \n> I consider a high-risk rating to be appropriate given that this represents an egregious error that affects sensitive functionality of the system.\n\n***",
+   "url": "https://github.com/code-423n4/2024-06-vultisig-findings/issues/42"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "Adversary can prevent the launch of any ILO pool with enough raised capital at any moment by providing single-sided liquidity",
+   "locations": [
+    {
+     "file": "src/ILOPool.sol",
+     "start_line": 296,
+     "end_line": 296
+    },
+    {
+     "file": "src/ILOManager.sol",
+     "start_line": 190,
+     "end_line": 190
+    }
+   ],
+   "description": "### Impact\n\nIt is possible to prevent the launch of any ILO pool at any time, including pools that have reached their total raised amount. This can be done at any time and the cost for the attacker is negligible.\n\nNot only this is a DOS of the whole protocol, but the attack can be performed at the very end of the sale, making users lose a lot on gas fees, considering it will be deployed on Ethereum Mainnet. Hundreds or thousands of users will participate in ILO pools via `buy()`, and will have to later call `claimRefund()` to get their \"raise\" tokens back.\n\nToken launches that were deemed to be successful will be blocked after raising funds from many users, and this will most certainly affect the perception of the token, and its pricing on any attempt of a future launch/sale.\n\n### Vulnerability Details\n\nThe `ILOManager` contract has a check to assert that the price at the time of the token launch is the same as the one initialized by the project. If they differ the transaction will revert, and the token launch will fail:\n\nThe problem is that `sqrtPriceX96` can be easily manipulated in Uniswap v3 Pools when there is no liquidity in it via a swap with no cost. In theory, this could be mitigated by anyone by swapping back to get back to the original price. But there is an additional problem which makes the severity of the attack even higher. The attacker can add single-sided liquidity to the pool (just the Raise Token) after the price was manipulated.\n\n> When you select a range ",
+   "url": "https://github.com/code-423n4/2024-06-vultisig-findings/issues/41"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Vultisig should be burnable",
+   "locations": [
+    {
+     "file": "ERC20.sol"
+    },
+    {
+     "file": "Ownable.sol"
+    },
+    {
+     "file": "IApproveAndCallReceiver.sol"
+    }
+   ],
+   "description": "The Vultisig token, as described in its documentation, is expected to include a burnable feature. However, the current implementation of the Vultisig token contract lacks the necessary functions to support token burning. This report identifies the impact of this missing functionality and provides a recommended solution to implement the burn feature. The vultisig stated that they forgot to add this functionality.\n\n### Impact\n\n**Non-compliance with Documentation:** Users and developers relying on the documentation will expect burn functionality, leading to confusion and potential loss of trust when they find it missing.\n\n### Proof of concept\n\nAs you can see from the code below function for burning is missing, consider adding it to the code.\n\n### Recommended Mitigation Steps\n\nTo address this issue, the following burn functions should be added to the Vultisig contract:\n1. **Burn Function:**\n    - Allows token holders to destroy a specified amount of their own tokens.\n2. **Burn From Function:**\n    - Allows an account to burn tokens from another account, given that the caller has sufficient allowance.\n\nHere is the modified contract with the added burn functionality. Something like this can be added to the `Vultisig` code:\n\n### Assessed type\n\nERC20\n\n**0xsomeone (judge) decreased severity to Medium and commented:**\n > Per the original discussions in the validation repository, this finding's set was deemed as a valid medium-risk vulnerability due to being a feature described in the d",
+   "url": "https://github.com/code-423n4/2024-06-vultisig-findings/issues/224"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "`claim` function lacks slippage controls for `amount0` and `amount1` returned by `pool.burn` function call",
+   "locations": [
+    {
+     "file": "src/ILOPool.sol",
+     "start_line": 184,
+     "end_line": 261
+    }
+   ],
+   "description": "Because the `claim` function does not have slippage controls for `amount0` and `amount1` returned by the `pool.burn` function call, the `claim` function call can suffer from price manipulation on the associated Uniswap v3 pool. If a price manipulation frontruns the `claim` transaction, the claimed token amounts can be much less than what they should be.\n\n### Proof of Concept\n\nWhen calling the following `claim` function, there are no slippage controls for `amount0` and `amount1` returned by the `pool.burn` function call. This is unlike Uniswap's `decreaseLiquidity` function below that does execute `require(amount0 >= params.amount0Min && amount1 >= params.amount1Min, 'Price slippage check')`, where `amount0` and `amount1` are also returned by the `pool.burn` function call. Thus, if a price manipulation on the associated Uniswap v3 pool frontruns the `claim` transaction, `amount0` and `amount1` can be much less than what they should be when the `claim` transaction is executed, which would cause the investor to claim token amounts that are much less than what they should be.\n\n### Recommended Mitigation Steps\n\nThe `claim` function can be updated to include slippage controls for `amount0` and `amount1` returned by the `pool.burn` function call like what Uniswap's `decreaseLiquidity` function does.\n\n### Assessed type\n\nInvalid Validation\n\n**0xsomeone (judge) commented:**\n > The submission outlines how the `ILOPool::claim` function does not impose any slippage checks on the liquidity",
+   "url": "https://github.com/code-423n4/2024-06-vultisig-findings/issues/103"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "Transfer of `ILOPool` NFT token to different account allows for users to bypass the pool's `maxCapPerUser` invariant",
+   "locations": [
+    {
+     "file": "src/ILOPool.sol",
+     "start_line": 143,
+     "end_line": 143
+    },
+    {
+     "file": "src/ILOPool.sol",
+     "start_line": 151,
+     "end_line": 151
+    }
+   ],
+   "description": "<br>\n\n### Description\n\nThe `ILOPool` smart contract enables investors to acquire a locked liquidity position represented as an NFT. When an investor invokes the `buy()` function, they transfer a specified amount of `RAISE TOKENS` into the pool, thereby opening a position and receiving an `ILOPool NFT token` that signifies their ownership. The protocol enforces certain invariants related to the minimum and maximum amounts of `RAISE TOKENS` required for the sale. Furthermore, there is a restriction on the maximum number of tokens each investor can contribute per sale, defined by `maxCapPerUser`.\n\nEach subsequent call to `buy()` is intended to increase the investor's raised amount for their position, ensuring that the user's total raised amount does not surpass the sale's `maxCapPerUser`. However, this restriction can be circumvented by transferring an existing `ILOPool NFT token` to another account and invoking `buy()` again. This action results in the protocol minting a new NFT (thus creating a new position) for the investor. Consequently, the `maxCapPerUser` check applies to the new position's raised amount, rather than the total amount contributed by the investor.\n\n### Impact\n\nThis vulnerability allows an investor to:\n\n1. Bypass the `maxCapPerUser` constraint by transferring their NFT to another account and purchasing additional tokens, thus minting new NFTs and opening new positions, which in turn breaks a core invariant.\n2. Prevent other investors from participating in the",
+   "url": "https://github.com/code-423n4/2024-06-vultisig-findings/issues/58"
+  }
+ ],
+ "notes": ""
+}

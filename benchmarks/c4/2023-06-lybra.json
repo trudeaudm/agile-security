@@ -1,0 +1,670 @@
+{
+ "id": "c4-2023-06-lybra",
+ "source": "https://github.com/code-423n4/2023-06-lybra@4f7ee7b143d75faebfc9cceb21a0ac794d84978a",
+ "scope": [
+  "contracts/lybra/Proxy/LybraProxyAdmin.sol",
+  "contracts/lybra/Proxy/LybraProxy.sol",
+  "contracts/lybra/governance/AdminTimelock.sol",
+  "contracts/lybra/governance/GovernanceTimelock.sol",
+  "contracts/lybra/pools/LybraWbETHVault.sol",
+  "contracts/lybra/token/esLBR.sol",
+  "contracts/lybra/pools/LybraWstETHVault.sol",
+  "contracts/lybra/pools/LybraRETHVault.sol",
+  "contracts/lybra/token/PeUSD.sol",
+  "contracts/lybra/miner/esLBRBoost.sol",
+  "contracts/lybra/token/LBR.sol",
+  "contracts/lybra/pools/LybraStETHVault.sol",
+  "contracts/lybra/miner/stakerewardV2pool.sol",
+  "contracts/lybra/governance/LybraGovernance.sol",
+  "contracts/lybra/token/PeUSDMainnetStableVision.sol",
+  "contracts/lybra/miner/ProtocolRewardsPool.sol",
+  "contracts/lybra/token/EUSD.sol",
+  "contracts/lybra/configuration/LybraConfigurator.sol",
+  "contracts/lybra/miner/EUSDMiningIncentives.sol",
+  "contracts/lybra/pools/base/LybraEUSDVaultBase.sol",
+  "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2023-06-lybra-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "There is a vulnerability in the `executeFlashloan` function of the `PeUSDMainnet` contract. Hackers can use this vulnerability to burn other people's eUSD token balance without permission",
+   "locations": [
+    {
+     "file": "contracts/lybra/token/PeUSDMainnetStableVision.sol",
+     "start_line": 129,
+     "end_line": 139
+    },
+    {
+     "file": "contracts/lybra/token/EUSD.sol",
+     "start_line": 228,
+     "end_line": 230
+    }
+   ],
+   "description": "### Lines of code\n\n### Impact\n\nThe `executeFlashloan` function of the `PeUSDMainnet` contract is used to provide users with the flash loan function. There is a loophole in the logic and hackers can use this loophole to burn other people's eUSD token balance without permission.\n\n### Proof of Concept\n\nSince the parameter `FlashBorrower receiver` of the `executeFlashloan` function can be designated as anyone, the flash loan system will charge a certain percentage of the loan fee (up to 10%) to `receiver` for each flash loan. The code is as follows:\n\n    EUSD.burnShares(address(receiver), burnShare);\n\nWhen a hacker maliciously initiates a flash loan for a `receiver` contract, and the value of the `eusdAmount` parameter passed in is large enough, the `receiver` will be deducted a large amount of loan fees; the hacker can burn a large amount of other people's eUSD without permissioning the amount.\n\nLet us analyze the design logic of the system itself step by step for discussion:\n\n1.  The flashloan fee of the `PeUSDMainnet` contract is collected by calling the `burnShares` function of the `EUSD` contract. Continue to read the code to find that the `burnShares` function of the `EUSD` contract has a very critical `modifier onlyMintVault` condition Judgment, so it is obvious that the `PeUSDMainnet` contract is the minter role of the `EUSD` contract (otherwise it will not be able to charge the flashloan fee).\n\n2.  Usually, when the `transferFrom` function is called, the ERC20 token need",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/769"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "doesn't calculate the current borrowing amount for the provider, including the provider's borrowed shares and accumulated fees due to inconsistency in `collateralRatio` calculation",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol",
+     "start_line": 127,
+     "end_line": 127
+    },
+    {
+     "file": "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol",
+     "start_line": 253,
+     "end_line": 253
+    },
+    {
+     "file": "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol",
+     "start_line": 161,
+     "end_line": 161
+    }
+   ],
+   "description": "### Lines of code\n\n### Proof of Concept\n\nBorrowers `collateralRatio` in the `liquidation()` function is calculated by:\n\nNotice it calls the `getBorrowedOf()` function, which\ncalculates the current borrowing amount for the borrower, including the borrowed shares and accumulated fees, not just the borrowed amount.\n\nHowever, the providers `collateralRatio` in the `rigidRedemption()` function is calculated by:\n\nHere, the deposit asset is divided by only the borrowed amount, missing out on the borrowed shares and accumulated fees.\n\n### Tools Used\n\nVisual Studio Code\n\n### Recommended Mitigation Steps\n\nBe consistent with `collateralRatio` calculation.\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/723"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "Incorrectly implemented modifiers in `LybraConfigurator.sol` allow any address to call functions that are supposed to be restricted",
+   "locations": [
+    {
+     "file": "t.sol"
+    },
+    {
+     "file": "Test.sol"
+    },
+    {
+     "file": "LybraConfigurator.sol"
+    },
+    {
+     "file": "GovernanceTimelock.sol"
+    },
+    {
+     "file": "esLBRBoost.sol"
+    }
+   ],
+   "description": "The modifiers `onlyRole` (bytes32 role) and `checkRole` (bytes32 role) are not implemented correctly. This would allow anybody to call sensitive functions that should be restricted.\n\n### Proof of Concept\n\nFor the POC, I set up a new foundry projects and copied the folders lybra, mocks and OFT in the src folder of the new project. I installed the dependencies and then I created a file `POCs.t.sol` in the test folder. Here is the code that shows a random address can call sensitive functions that should be restricted:\n\n### Tools Used\n\nManual Review\n\n### Recommended Mitigation Steps\n\nWrap the 2 function calls in a require statement:\n\nIn modifier `onlyRole` (bytes32 role), instead of `GovernanceTimelock.checkOnlyRole` (role, msg.sender), it should be something like require (`GovernanceTimelock.checkOnlyRole` (role, msg.sender), \"Not Authorized\").\n\nThe same goes for the `checkRole` (bytes32 role) modifier.\n\n### Assessed type\n\nAccess Control\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/704"
+  },
+  {
+   "id": "H-04",
+   "severity": "high",
+   "title": "The Constructor Caveat leads to bricking of Configurator contract.",
+   "locations": [
+    {
+     "file": "contracts/lybra/configuration/LybraConfigurator.sol",
+     "start_line": 81,
+     "end_line": 81
+    }
+   ],
+   "description": "In Solidity, code that is inside a constructor or part of a global variable declaration is not part of a deployed contract's runtime bytecode. This code is executed only once, when the contract instance is deployed. As a consequence of this, the code within a logic contract's constructor will never be executed in the context of the proxy's state. This means that any state changes made in the constructor of a logic contract will not be reflected in the proxy's state.\n1.  This will lead to governance timelocks contract and the `curvePool` contract contain default values of zero values.\n2.  As a result, all the functions that rely on governance will be broken, since the governance address is set to zero address.\n\n### Proof of Concept\n\n### Tools Used\n\n1.  Manual Code review\n2.  Foundry for POC\n\n### Recommended Mitigation Steps\n\nLybraConfiguration.sol#L81 contracts should move the code within the constructor to a regular \"initializer\" function, and have this function be called whenever the proxy links to this logic contract. Special care needs to be taken with this initializing function so that it can only be called once and use another initialization mechanism, since the governance address should be set in the initialize.\n\n### Assessed type\n\nUpgradable\n\n**LybraFinance confirmed**\n\n**0xean (judge) commented:**\n > On the fence re: severity here and could see the argument for this being M.  Will leave as submitted for now, but open to comment during QA on the topic. \n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/673"
+  },
+  {
+   "id": "H-05",
+   "severity": "high",
+   "title": "Making `_totalSupply` and `_totalShares` imbalance significantly by providing fake income leads to stealing fund",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/LybraStETHVault.sol",
+     "start_line": 37,
+     "end_line": 37
+    },
+    {
+     "file": "contracts/lybra/pools/LybraStETHVault.sol",
+     "start_line": 63,
+     "end_line": 63
+    },
+    {
+     "file": "contracts/lybra/pools/LybraStETHVault.sol",
+     "start_line": 66,
+     "end_line": 66
+    },
+    {
+     "file": "contracts/lybra/pools/LybraStETHVault.sol",
+     "start_line": 68,
+     "end_line": 68
+    },
+    {
+     "file": "contracts/lybra/pools/LybraStETHVault.sol",
+     "start_line": 75,
+     "end_line": 75
+    },
+    {
+     "file": "contracts/lybra/pools/LybraStETHVault.sol",
+     "start_line": 81,
+     "end_line": 81
+    },
+    {
+     "file": "contracts/lybra/pools/LybraStETHVault.sol",
+     "start_line": 93,
+     "end_line": 93
+    },
+    {
+     "file": "contracts/lybra/token/EUSD.sol",
+     "start_line": 153,
+     "end_line": 153
+    }
+   ],
+   "description": "If the project has just started, a malicious user can make the `_totalSupply` and `_totalShares` imbalance significantly by providing fake income. By doing so, later, when innocent users deposit and mint, the malicious user can steal protocol's stETH without burning any shares. Moreover, the protocol's income can be stolen as well.\n\n### Proof of Concept\n\nSuppose nothing is deposited in the protocol (it is day 0).\n\nBob (a malicious user) deposits `$`1000 worth of ether (equal to 1 ETH, assuming ETH price is `$`1000) to mint `200e18 + 1` eUSD. The state will be:\n*   `shares[Bob] = 200e18 + 1`\n*   `_totalShares = 200e18 + 1`\n*   `_totalSupply = 200e18 + 1`\n*   `borrowed[Bob] = 200e18 + 1`\n*   `poolTotalEUSDCirculation = 200e18 + 1`\n*   `depositAsset[Bob] = 1e18`\n*   `totalDepositedAsset = 1e18`\n*   `stETH.balanceOf(protocol) = 1e18`\n\nThen, Bob transfers directly `0.2stETH` (worth `$`200) to the protocol. By doing so, Bob is providing a fake excess income in the protocol. So, the state will be:\n*   `shares[Bob] = 200e18 + 1`\n*   `_totalShares = 200e18 + 1`\n*   `_totalSupply = 200e18 + 1`\n*   `borrowed[Bob] = 200e18 + 1`\n*   `poolTotalEUSDCirculation = 200e18 + 1`\n*   `depositAsset[Bob] = 1e18`\n*   `totalDepositedAsset = 1e18`\n*   `stETH.balanceOf(protocol) = 1e18 + 2e17`\n\nThen, Bob calls `excessIncomeDistribution` to buy this excess income. As you see in line 63, the `excessIncome` is equal to the difference of `stETH.balanceOf(protocol)` and `totalDepositedAsset`. So, the `exces",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/340"
+  },
+  {
+   "id": "H-06",
+   "severity": "high",
+   "title": "`EUSD.mint` function wrong assumption of cases when calculated sharesAmount = 0",
+   "locations": [
+    {
+     "file": "contracts/lybra/token/EUSD.sol",
+     "start_line": 299,
+     "end_line": 299
+    },
+    {
+     "file": "contracts/lybra/token/EUSD.sol",
+     "start_line": 414,
+     "end_line": 414
+    }
+   ],
+   "description": "### Lines of code\n\n <br>\n\n### Impact\n\n*   `Mint` function might calculate the `sharesAmount` incorrectly.\n*   User can profit by manipulating the protocol to enjoy 1-1 share-eUSD ratio even when share prices is super high.\n\n### Proof of Concept\n\nCurrently, the function `EUSD.mint` calls function `EUSD.getSharesByMintedEUSD` to calculate the shares corresponding to the input eUSD amount:\n\nAs you can see in the comment after `sharesAmount` is checked, `//EUSD totalSupply is 0: assume that shares correspond to EUSD 1-to-1`. The code assumes that if `sharesAmount = 0`, then `totalSupply` must be 0 and the minted share should equal to input eUSD. However, that's not always the case.\n\nVariable `sharesAmount` could be 0 if `totalShares *_EUSDAmount` < `totalMintedEUSD` because this is integer division. If that happens, the user will profit by calling mint with a small EUSD amount and enjoys 1-1 minting proportion (1 share for each eUSD). The reason this can happen is because `EUSD` support `burnShares` feature, which remove the share of a users but keep the `totalSupply` value.\n\nFor example:\n1.  At the start, Bob is minted 1e18 eUSD, they receive 1e18 shares.\n2.  Bob call `burnShares` by `1e18-1`. After this, contract contains 1e18 eUSD and 1 share, which mean 1 share now worth 1e18 eUSD.\n3.  If Alice calls `mint` with 1e18 eUSD, then they receive 1 share (since 1 share worth 1e18 eUSD).\n4.  However, if they then call `mint` with 1e17 eUSD, they will receive 1e17 shares although 1 s",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/106"
+  },
+  {
+   "id": "H-07",
+   "severity": "high",
+   "title": "`_voteSucceeded()` returns true when `againstVotes > forVotes` and vice versa",
+   "locations": [
+    {
+     "file": "contracts/lybra/governance/LybraGovernance.sol",
+     "start_line": 120,
+     "end_line": 122
+    }
+   ],
+   "description": "As a result, voting process is broken, as it won't execute proposals with most of `forVotes`. Instead, it will execute proposals with most of `againstVotes`.\n\n### Proof of Concept\n\nIt returns whether number of votes with support = 1 is greater than with support = 0:\n\nHowever support = 1 means `againstVotes`, and support = 0 means `forVotes`:\n\n### Tools Used\n\nManual Review\n\n### Recommended Mitigation Steps\n\nSwap 1 and 0:\n\n### Assessed type\n\nGovernance\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/15"
+  },
+  {
+   "id": "H-08",
+   "severity": "high",
+   "title": "Governance wrongly calculates `_quorumReached()`",
+   "locations": [
+    {
+     "file": "contracts/lybra/governance/LybraGovernance.sol",
+     "start_line": 120,
+     "end_line": 122
+    }
+   ],
+   "description": "For some reason it is calculated as sum of `againstVotes` and `abstainVotes` instead of `totalVotes` on proposal. As the result, quorum will be reached only if >=1/3 of all votes are abstain or against, which doesn't make sense.\n\n### Proof of Concept\n\nNumber of votes with support = 1 and support = 2 is summed up:\n\nHowever support = 1 means against votes, support = 2 means abstain votes:\n\n### Tools Used\n\nManual review\n\n### Recommended Mitigation Steps\n\nUse `totalVotes`:\n\n### Assessed type\n\nGovernance\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/14"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Wrong `proposalThreshold` amount in `LybraGovernance.sol`",
+   "locations": [
+    {
+     "file": "contracts/lybra/governance/LybraGovernance.sol",
+     "start_line": 172,
+     "end_line": 174
+    },
+    {
+     "file": "contracts/lybra/governance/LybraGovernance.sol",
+     "start_line": 173,
+     "end_line": 173
+    }
+   ],
+   "description": "The proposal can be created with only 100\\_000 esLBR delegated instead of 10\\_000\\_000.\n\n### Proof of Concept\n\nAccording to LybraV2Docs, a proposal can only be created if the sender has at least 10 million esLBR tokens delegated to their address to meet the proposal threshold.\n\nIn LybraGovernance.sol#L172-L174, the proposal threshold is set to only `1e23` which equals to `100_000` as esLBR has 18 decimals.\n\n        function proposalThreshold() public pure override returns (uint256) {\n            return 1e23;\n        }\n\n### Tools Used\n\nManual Review\n\n### Recommended Mitigation Steps\n\nIn LybraGovernance.sol#L173 replace `1e23` with `1e25`\n\nAlternatively, the team can update the documentation stating that it is only required 100\\_000 esLBR tokens (0.1% of the total LBR supply) delegated to meet the proposal threshold.\n\n### Assessed type\n\nMath\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/942"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Exploiter can avoid negative Lido rebases stealing funds from EUSD vaults",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/base/LybraEUSDVaultBase.sol",
+     "start_line": 79,
+     "end_line": 79
+    },
+    {
+     "file": "contracts/lybra/pools/base/LybraEUSDVaultBase.sol",
+     "start_line": 103,
+     "end_line": 103
+    }
+   ],
+   "description": "Lybra keeps the exact amount of collateral as deposited ignoring any lido rebases.\n\n<br>\n\nThat allows malicious users to sandwich negative rebase transactions with depositing and withdrawing their stETH saving the exact amount as before negative rebase. The user can wait for 3 days or have a fee discount using `rigidRedemption` of self, which it makes applicable to a fee `(safeCollateralRatio - 100) / safeCollateralRatio * redemptionFee` part of the deposit.\n\n### Impact\n\nThe protocol will have additional losses in that case because the negative rebase decreases the cost of stETH share and the protocol withdraws the same amount of stETH as deposited to the malicious user, transferring more shares than deposited.\n\n### Proof of Concept\n\nShould be launched with mainnet fork:\n\n### Tools Used\n\nFoundry, mainnet forking.\n\n### Recommended Mitigation Steps\n\nNeed to handle losses in a different way, rather than just waiting for positive rebases to cover losses or deprecate rebase collateral vaults.\n\n**0xean (judge) commented:**\n > @LybraFinance - this one is slightly unique and I believe incorrectly duped.  Your response may be the same, but wanted to have you take a look. \n\n**LybraFinance acknowledged and commented:**\n > We chose to ignore the negative change of rebase.\n\n**0xean (judge) decreased severity to Medium**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/931"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "Impossibility to change `safeCollateralRatio`",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol",
+     "start_line": 18,
+     "end_line": 18
+    },
+    {
+     "file": "contracts/lybra/configuration/LybraConfigurator.sol",
+     "start_line": 29,
+     "end_line": 29
+    },
+    {
+     "file": "contracts/lybra/configuration/LybraConfigurator.sol",
+     "start_line": 199,
+     "end_line": 199
+    }
+   ],
+   "description": "### Lines of code\n\n### Impact\n\nBecause of `vaultType` variable is internal `vaultType` staticcall to vaults from the configurator will revert, so it makes it impossible to change `safeCollateralRatio`. It may be critical when market conditions will change, something happens with ETH.\n\n### Proof of Concept\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nChange getter function in `LybraConfigurator`:\n\n### Assessed type\n\nDoS\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/882"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "The `EUSDMiningIncentives` contract is incorrectly implemented and can allow for more than the intended amount of rewards to be minted",
+   "locations": [
+    {
+     "file": "contracts/lybra/miner/EUSDMiningIncentives.sol",
+     "start_line": 132,
+     "end_line": 134
+    },
+    {
+     "file": "contracts/lybra/miner/EUSDMiningIncentives.sol",
+     "start_line": 136,
+     "end_line": 147
+    }
+   ],
+   "description": "### Lines of code\n\n<br>\n\n### Impact\n\nThe `EUSDMiningIncentives` contract is intended to function similarly to the Synthetix staking rewards contract. This means the rewards per second, defined as `rewardRatio`, which is set in the `notifyRewardAmount` function, is supposed to be distributed to users as an equivalent percentage of how much the user has staked as compared to the total amount staked. In this contract, the total amount staked is equal to the total supply of EUSD tokens. However, the calculated amount staked PER user is equal to the total amount borrowed of tokens (EUSD and PeUSD) across ALL vaults. This means, the amount returned by the `totalStaked` function is wrong, as it should also include the total supply of all the vaults which are included in the `pools` array (EUSD and PeUSD). This will effectively result in much more than the intended amount of rewards to be minted, as the numerator (total amount of EUSD and PeUSD) across all users is much more than the denominator (total amount of EUSD).\n\n### Proof of Concept\n\nFirst consider the `stakedOf` function, which sums up the borrowed amount across all vaults in the `pools` array (both EUSD and PeUSD):\n\nThen consider the `totalStaked` function, which just returns the total supply of EUSD:\n\nThe issue arrises in the `earned` function, which references both the `stakedOf` value and the `totalSupply` value:\n\nHere, `stakedOf` (which includes EUSD and PeUSD), is multiplied by a call to `rewardPerToken` minus the old ",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/867"
+  },
+  {
+   "id": "M-05",
+   "severity": "medium",
+   "title": "Invalid implementation of prioritized token rewards distribution",
+   "locations": [
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol",
+     "start_line": 190,
+     "end_line": 218
+    }
+   ],
+   "description": "### Lines of code\n \n\n### Vulnerability details\n\nThe `getReward` external function can't calculate and distribute rewards correctly for an account because of the reasons below:\n\n*   Transferring EUSD while the contract EUSD balance is insufficient and reverting\n*   Bad implementation of prioritized token rewards distribution when converting reward decimal for transfer stablecoin\n\n### Impact\n\nUsers can't get rewards and rewards freeze.\n\n### Proof of Concept\n\n### Tools Used\n\nFoundry\n\n### Assessed type\n\nMath\n\n**0xean (judge) decreased severity to Medium**\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/828"
+  },
+  {
+   "id": "M-06",
+   "severity": "medium",
+   "title": "Allowing `refreshReward()` to fail during minting or buring esLBR could result in gain or loss previously earned reward",
+   "locations": [
+    {
+     "file": "contracts/lybra/token/esLBR.sol",
+     "start_line": 33,
+     "end_line": 33
+    },
+    {
+     "file": "contracts/lybra/token/esLBR.sol",
+     "start_line": 40,
+     "end_line": 40
+    }
+   ],
+   "description": "### Lines of code\n\n <br>\n\n### Impact\n\nThe esLBR balance of users plays the most important role in staking reward calculation. Using a try-catch statement over `refreshReward()` in the `esLBR.mint()` and `esLBR.burn()` functions can have the following effects when `refreshReward()` becomes unavailable:\n\n*   Users can mint more esLBR, then manually call `refreshReward()` afterward for the contract to record the earned reward with the increased esLBR balance of the users. This results in users receiving more rewards than they should.\n*   Users can be back run by a searcher or someone else calling `refreshReward(victim)` for the contract to record the earned reward with the decreased esLBR balance of the users. This results in users losing some of their rightful pending rewards that have not yet been recorded to the latest timestamp.\n\n### Proof of Concept\n\nThe following is the coded PoC using Foundry.\n\n*Note: This PoC creates a mock reward contract. It has the same logic as the real one, but with added setter functions that serve only to simplify the test flow.*\n\nThe test should pass without errors.\n\nPlease follow this gist if you prefer my instructions on how I setup the audit repo with Foundry environment.\n\n### Tools Used\nManual review, Foundry\n\n### Recommended Mitigation Steps\n\nThe `refreshReward()` function should be a mandatory action inside either the `mint()` or `burn()` functions. The try-catch statement should be removed.\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/794"
+  },
+  {
+   "id": "M-07",
+   "severity": "medium",
+   "title": "`stakerewardV2pool.withdraw()` should check the user's boost lock status.",
+   "locations": [
+    {
+     "file": "contracts/lybra/miner/stakerewardV2pool.sol",
+     "start_line": 83,
+     "end_line": 83
+    },
+    {
+     "file": "contracts/lybra/miner/esLBRBoost.sol",
+     "start_line": 38,
+     "end_line": 38
+    },
+    {
+     "file": "contracts/lybra/miner/stakerewardV2pool.sol",
+     "start_line": 93,
+     "end_line": 93
+    },
+    {
+     "file": "contracts/lybra/miner/stakerewardV2pool.sol",
+     "start_line": 106,
+     "end_line": 106
+    }
+   ],
+   "description": "Users can withdraw their staking token immediately after charging more rewards using boost.\n\n### Proof of Concept\n\n`withdraw()` should prevent withdrawals during the boost lock, but there is no such logic.\n\nThe below steps show how users can charge more rewards without locking their funds.\n\n1.  Alice stakes their funds using stake().\n2.  They set the longest lock duration to get the highest boost using setLockStatus().\n3.  After that, when they want to withdraw their staking funds, they call withdraw().\n\n4.  Then, the highest boost factor will be applied to their rewards in earned() and they can withdraw all of their staking funds and rewards immediately without checking any lock duration.\n\n### Tools Used\n\nManual Review\n\n### Recommended Mitigation Steps\n\n`withdraw()` should check the boost lock like this:\n\n### Assessed type\n\nInvalid Validation\n\n**LybraFinance acknowledged**\n\n**0xean (judge) decreased severity to Medium**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/773"
+  },
+  {
+   "id": "M-08",
+   "severity": "medium",
+   "title": "`LybraPeUSDVaultBase.rigidRedemption` should use `getBorrowedOf` instead of `borrowed`",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol",
+     "start_line": 157,
+     "end_line": 168
+    }
+   ],
+   "description": "In `LybraPeUSDVaultBase`, the return value of `getBorrowedOf` represents the user's debt, while `borrowed` only represents the user's borrowed funds and does not include fees.\nUsing `borrowed` instead of `getBorrowedOf` in `rigidRedemption` results in:\n\n1.  The requirement for the `peusdAmount` parameter is smaller than it actually is.\n2.  The calculated `providerCollateralRatio` is larger, so that `rigidRedemption` can be performed, even if the actual `providerCollateralRatio` is less than 100e18.\n\n### Proof of Concept\n\n### Recommended Mitigation Steps\n\nChange to:\n\n### Assessed type\n\nError\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/679"
+  },
+  {
+   "id": "M-09",
+   "severity": "medium",
+   "title": "There is no mechanism that prevents from minting less than `esLBR` maximum supply in `StakingRewardsV2`",
+   "locations": [
+    {
+     "file": "contracts/lybra/token/esLBR.sol",
+     "start_line": 30,
+     "end_line": 32
+    },
+    {
+     "file": "contracts/lybra/token/esLBR.sol",
+     "start_line": 20,
+     "end_line": 20
+    },
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol",
+     "start_line": 73,
+     "end_line": 77
+    },
+    {
+     "file": "contracts/lybra/miner/stakerewardV2pool.sol",
+     "start_line": 106,
+     "end_line": 108
+    },
+    {
+     "file": "contracts/lybra/miner/stakerewardV2pool.sol",
+     "start_line": 111,
+     "end_line": 118
+    },
+    {
+     "file": "contracts/lybra/miner/stakerewardV2pool.sol",
+     "start_line": 132,
+     "end_line": 145
+    },
+    {
+     "file": "contracts/lybra/token/esLBR.sol",
+     "start_line": 30,
+     "end_line": 36
+    }
+   ],
+   "description": "### Lines of code\n\n <br> <br>\n\n### Vulnerability details\n\nI'm assuming that esLBR is distributed as a reward in `StakingRewardsV2` - it's not clear from the docs. But `rewardsToken` is of type `IesLBR` and in order to calculate boost for rewards `esLBRBoost` contract is used, so I think that it's a reasonable assumption.\n\nThe esLBR token has a total supply of `100 000 000` and this is enforced in the `esLBR` contract:\n\nHowever, the `StakingRewardsV2` contract which is approved to mint new esLBR tokens doesn't enforce that new tokens can always be minted.\n\nEither due to admin mistake (it's possible to call `StakingRewardsV2::notifyRewardAmount` with arbitrarily high `_amount`, which is not validated; it's also possible to set `duration` to an arbitrarily low value, so `rewardRatio` may be very high), or by normal protocol functioning, `100 000 000` of esLBR may be finally minted.\n\nIf that happens, no user will be able to claim their reward via `getReward`, since `mint` will revert. It also won't be possible to stake esLBR tokens in `ProtocolRewardsPool` or call any functions that use `esLBR.mint` underneath.\n\n### Impact\n\nLack of the possibility to stake esLBR is impacting important functionality of the protocol, while no possibility to withdraw earned rewards, this is a loss of assets for users.\n\nFrom Code4Rena docs:\n\n    3 - High: Assets can be stolen/lost/compromised directly (or indirectly if there is a valid attack path that does not have hand-wavy hypotheticals).\n\nHere, a",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/647"
+  },
+  {
+   "id": "M-10",
+   "severity": "medium",
+   "title": "Incorrect Reward Distribution Calculation in `ProtocolRewardsPool`",
+   "locations": [
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol",
+     "start_line": 190,
+     "end_line": 218
+    },
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol",
+     "start_line": 198,
+     "end_line": 198
+    },
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol",
+     "start_line": 201,
+     "end_line": 202
+    },
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol",
+     "start_line": 209,
+     "end_line": 209
+    }
+   ],
+   "description": "This report highlights a vulnerability in the `ProtocolRewardsPool` contract. The `getReward()` function, designed to distribute rewards to users, uses an incorrect calculation method that can result in incorrect reward distribution.\n\nIn the `ProtocolRewardsPool` contract, a user can call the `getReward()` function to receive the rewards. The function first tries to pay the reward using `eUSD` token, and if a sufficient amount of tokens are not available, it will use `peUSD`, and `stableToken` in the next steps. However, the protocol compares the number of shares with the amount of reward to send the reward.  If one share corresponds to a value greater than 1 `eUSD`, which is typically the case, users can be overpaid when claiming rewards. This can result in a significant discrepancy between the actual reward amount and the amount distributed.\n\n### Proof of Concept\n\nWhen a user invokes the `ProtocolRewardsPool.getReward()` function, the contract attempts to distribute the rewards using the `EUSD` token:\n\nProtocolRewardsPool.sol#L190-L218\n\nTo determine the available shares for rewarding users, the function calculates the shares of the eUSD token held by the contract and compares it with the total reward to be distributed.\n\nHere is the code snippet illustrating this calculation:\n\nHowever, the comparison of shares with the reward in this manner is incorrect.\n\nLet's consider an example to understand the problem. Suppose `rewards[msg.sender]` is equal to `$`10 worth of eUSD, and t",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/604"
+  },
+  {
+   "id": "M-11",
+   "severity": "medium",
+   "title": "Understatement of `poolTotalPeUSDCirculation` amounts due to incorrect accounting after function `_repay` is called",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol",
+     "start_line": 192,
+     "end_line": 210
+    },
+    {
+     "file": "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol",
+     "start_line": 207,
+     "end_line": 207
+    }
+   ],
+   "description": "Incorrect accounting of `poolTotalPeUSDCirculation`, results in an understatement of `poolTotalPeUSDCirculation` amounts. This causes inaccurate bookkeeping and in turn affects any other functions dependent on the use of `poolTotalPeUSDCirculation`.\n\n### Proof of Concept\n\nWe look at function `_repay` of `LybraPeUSDVaultBase.sol` as follows:\n\nIn particular, note the accounting of `poolTotalPeUSDCirculation` after repayment as follows:\n\nConsider a scenario per below for user Alice, where:\n\n- Amount borrowed = 200\n- TotalFee = 2\n\n| Repay Scenario (PeUSD)        |         |\n| ----------------------------- | ------: |\n| _amount input                 |     100 |\n| totalFee                      |       2 |\n| amount (repay)                |     100 |\n| Fees left                     |       0 |\n| PeUSD transfer to config addr |       2 |\n| PeUSD burnt                   |      98 |\n| borrowed[Alice]               |     100 |\n| poolTotalPeUSDCirculation (X) | X - 100 |\n\nBased on the accounting flow of the function, the fees incurred are transferred to `address(configurator)`.\nThe amount burned is `amount - totalFee`. However, we see that `poolTotalPeUSDCirculation` reduces the entire `amount` where it should be `amount - totalFee` reduced.\n\nThis results in an understatement of `poolTotalPeUSDCirculation` amounts.\n\n### Tools Used\n\nManual review\n\n### Recommended Mitigation Steps\n\nCorrect the accounting as follows:\n\n### Assessed type\n\nError\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/532"
+  },
+  {
+   "id": "M-12",
+   "severity": "medium",
+   "title": "Rewards for initial period can be lost in all of the synthetix derivative contracts",
+   "locations": [
+    {
+     "file": "contracts/lybra/miner/stakerewardV2pool.sol",
+     "start_line": 132,
+     "end_line": 150
+    },
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol",
+     "start_line": 227,
+     "end_line": 240
+    },
+    {
+     "file": "contracts/lybra/miner/EUSDMiningIncentives.sol",
+     "start_line": 226,
+     "end_line": 242
+    }
+   ],
+   "description": "### Lines of code\n\n <br> <br>\n\n### Impact\n\nRewards in the synthetix derivative contracts (`EUSDMinningIncentives.sol`, `ProtocolRewardsPool.sol` and `stakerRewardsV2Pool.sol`) are initiated when the owner calls the `notifyRewardAmount`. This function calculates the reward rate per second and also records the start of the reward period. This has an edge case where rewards are not counted for the initial period of time until there is at least one participant.\n\n### Proof of Concept\n\nLook at the code for `stakerrewardV2Pool.sol` (other files have somewhat similar logic too), derived from the synthetix:\n\nThe intention here, is to calculate how many tokens should be rewarded by unit of time (second) and record the span of time for the reward cycle. However, this has an edge case where rewards are not counted for the initial period of time until there is at least one participant (in this case, a holder of `BathTokens`). During this initial period of time, the reward rate will still apply but as there isn't any participant, then no one will be able to claim these rewards and these rewards will be lost and stuck in the system.\n\nThis is a known vulnerability that has been covered before. The following reports can be used as a reference for the described issue:\n- 0xMacro Blog - Synthetix Vulnerability\n- Same vulnerability in y2k report\n\nAs described by the 0xmacro blogpost, this can play out as the following:\n\nLet's consider that you have a `StakingRewards` contract with a reward durati",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/484"
+  },
+  {
+   "id": "M-13",
+   "severity": "medium",
+   "title": "It is possible to manipulate WETH/LBR pair to claim reward of the users which shouldn't be claimed",
+   "locations": [
+    {
+     "file": "contracts/lybra/miner/EUSDMiningIncentives.sol",
+     "start_line": 203,
+     "end_line": 203
+    },
+    {
+     "file": "contracts/lybra/miner/stakerewardV2pool.sol"
+    },
+    {
+     "file": "contracts/lybra/miner/EUSDMiningIncentives.sol",
+     "start_line": 188,
+     "end_line": 188
+    },
+    {
+     "file": "contracts/lybra/miner/EUSDMiningIncentives.sol",
+     "start_line": 151,
+     "end_line": 156
+    },
+    {
+     "file": "contracts/lybra/miner/EUSDMiningIncentives.sol",
+     "start_line": 193,
+     "end_line": 193
+    }
+   ],
+   "description": "Malicious user can manipulate balances of the WETH/LBR pair and bypass this check:\n\nWhich allows them to steal rewards from a user who has staked enough LP and whose rewards shouldn't be claimable under normal circumstances.\n\n`EUSDMiningIncentives.sol` is a staking contract which distributes rewards to users based on how much EUSD they have minted/borrowed. Rewards are accumulated over time and can be claimed only if a user has staked enough WETH/LBR uniswap pair LP tokens into another staking:\n\nThis condition is checked here:\n\nAs we can see, `stakedLBRLpValue` of a user is calculated based on how much LP they have staked and the total cost of the tokens that are stored inside the WETH/LBR pair.\n\nThe total cost, however, is simply derived from the sum of the tokens balances, which we get with `balanceOf(pair)`.\n\nThis can be exploited:\n\n1.  Alice minted some EUSD tokens.\n2.  They also have staked LP tokens in the staking rewards contract.\n3.  Currently `isOtherEarningsClaimable(alice)` returns false, that means they are safe.\n4.  Bob wants to take Alice's rewards for themselves.\n5.  They call a direct swap with WETH/LBR pair and chooses amounts that will lower the total cost of the LP.\n\n        lbrInLp + etherInLp\n\n6.  Then inside the callback Bob calls `purchaseOtherEarnings` and takes Alice's rewards.\n7.  After that, Bob repays the loan.\n\n### Proof of Concept\n\nCustom test:\n\n### Tools Used\nForge. I forked the ETH mainnet at block `17592869`. Also, the following mainnet contra",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/442"
+  },
+  {
+   "id": "M-14",
+   "severity": "medium",
+   "title": "No check for Individual mint amount surpassing 10% when the circulation reaches 10\\_000\\_000 in `mint()` of `LybraEUSDVaultBase` contract",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/base/LybraEUSDVaultBase.sol",
+     "start_line": 124,
+     "end_line": 124
+    },
+    {
+     "file": "contracts/lybra/pools/base/LybraEUSDVaultBase.sol",
+     "start_line": 126,
+     "end_line": 126
+    }
+   ],
+   "description": "### Lines of code\n\n <br>\n\n### Impact\n\nThe mint functions in `LybraEUSDVaultBase` have no checks for when the supplied amount to mint is more than 10% if circulation reaches 10,000,000, as specified in the comments explaining the logic of the function.\n\n### Proof of Concept\n\nLets have a look at `mint()` code in the `LybraEUSDVaultBase` contract:\n\n        /**\n         * @notice The mint amount number of EUSD is minted to the address\n         * Emits a `Mint` event.\n         *\n         * Requirements:\n         * - `onBehalfOf` cannot be the zero address.\n         * - `amount` Must be higher than 0. Individual mint amount shouldn't surpass 10% when the circulation \n              reaches 10_000_000\n         */\n        function mint(address onBehalfOf, uint256 amount) external {\n            require(onBehalfOf != address(0), \"MINT_TO_THE_ZERO_ADDRESS\");\n            require(amount > 0, \"ZERO_MINT\");\n            _mintEUSD(msg.sender, onBehalfOf, amount, getAssetPrice());\n        }\n\n        function _mintEUSD(address _provider, address _onBehalfOf, uint256 _mintAmount, uint256 _assetPrice) internal virtual {\n            require(poolTotalEUSDCirculation + _mintAmount <= configurator.mintVaultMaxSupply(address(this)), \"ESL\");\n            try configurator.refreshMintReward(_provider) {} catch {}\n            borrowed[_provider] += _mintAmount;\n\n            EUSD.mint(_onBehalfOf, _mintAmount);\n            _saveReport();\n            poolTotalEUSDCirculation += _mintAmount;\n            _check",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/392"
+  },
+  {
+   "id": "M-15",
+   "severity": "medium",
+   "title": "Lack of timelock on `rigidRedemption`, enables to steal yield from other users",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/base/LybraEUSDVaultBase.sol",
+     "start_line": 98,
+     "end_line": 98
+    },
+    {
+     "file": "contracts/lybra/pools/base/LybraEUSDVaultBase.sol",
+     "start_line": 232,
+     "end_line": 232
+    },
+    {
+     "file": "contracts/lybra/pools/LybraStETHVault.sol",
+     "start_line": 62,
+     "end_line": 62
+    }
+   ],
+   "description": "The withdraw function of the `LybraEUSDVaultBase` vaults, uses a time softlock to prevent users from hopping in and out of the protocol; to gain access to the yield generated by other users and then leave right away (by charging a small percentage from the withdrawn amount).\n\nThe same measure isn't applied to `rigidRedemptions`, which enable a user to withdraw most of the underlying assets at any time after deposit. This enables a user to deposit into the pool right before a rebase is about to happen, get access to the yield generated by other users and leave by calling `rigidRedemption` and withdraw on the tokens left by `rigidRedemption` (the amount charged on the leftovers assets, can be outbalanced by the yield).\n\nTherefore, a malicious user to get access to yield that they didn't generate, effectively stealing it from others. The amount that the user will get access to will vary based on the deposited amounts.\n\n### Proof of Concept\n\nThis issue involves 3 functions:\n\n- `withdraw(address onBehalfOf, uint256 amount)` from the `LybraEUSDVaultBase` contract, which internally calls `checkWithdrawal(address user, uint256 amount)` to check that 3 days has passed after deposit and charges the user otherways:\n\n    \n\n- `rigidRedemption(address provider, uint256 eusdAmount)` from the `LybraEUSDVaultBase` contract, which enables a user to withdraw the full borrowed amount getting back a 1:1 ratio of collateral (the rest will be left in the vault and can be withdrawn).\n    \n\n- `excess",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/290"
+  },
+  {
+   "id": "M-16",
+   "severity": "medium",
+   "title": "Due to inappropriately short `votingPeriod`  and `votingDelay`, it is nearly impossible for the governance to function correctly.",
+   "locations": [
+    {
+     "file": "contracts/lybra/governance/LybraGovernance.sol",
+     "start_line": 143,
+     "end_line": 145
+    },
+    {
+     "file": "contracts/lybra/governance/LybraGovernance.sol",
+     "start_line": 147,
+     "end_line": 149
+    }
+   ],
+   "description": "### Proof of Concept\n\nWhen making proposals with the `Governor` contract OZ uses `votingPeriod`.\n\nBut currently, Lybra has implemented the wrong amounts for bolt `votingPeriod` and `votingDelay`, which means proposals from the governance will be nearly impossible to be voted on.\n\n### HH PoC\n\n### Tools Used\n\nManual Review\n\n### Recommended Mitigation Steps\n\nYou can implement it as OZ suggests in their examples\n\n### Assessed type\n\nGovernance\n\n**LybraFinance acknowledged**\n\n**0xean (judge) decreased severity to Medium**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/268"
+  },
+  {
+   "id": "M-17",
+   "severity": "medium",
+   "title": "If `ProtocolRewardsPool` is insufficient in EUSD, users will not be able to claim any rewards",
+   "locations": [
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol"
+    },
+    {
+     "file": "contracts/lybra/miner/ProtocolRewardsPool.sol",
+     "start_line": 190,
+     "end_line": 218
+    }
+   ],
+   "description": "If `ProtocolRewardsPool` is insufficient in EUSD, but has enough PeUSD to give rewards, it still reverts due to wrong `if()` statement, thus it is  unable to send the rewards to users.\n\n### Proof of Concept\n\nUsers have just emptied `ProtocolRewardsPool` out of EUSD, by claiming rewards with  `getReward`. Now the protocol has a new distribution of PeUSD tokens, with `LybraConfigurator.distributeRewards`, but when users try to claim their rewards, `getReward` reverts because of this:\n\nBecause of the constant revert, users are not able to claim their rewards and need to wait for EUSD distribution. The other bad thing is that the PeUSD is un-calimable to most extent. Again, because of the line bellow, if:\n\n*   Protocol has 40e18 EUSD and 100e18 PeUSD.\n*   UserA tries to claim their rewards, that are 100e18 in rewards tokens.\n\nNow PeUSD is un-claimable and remains in the contract.\n\n### Foundry PoC\n\n### Tools Used\n\nManual Review\n\n### Recommended Mitigation Steps\n\nUpdate the `if` as:\n\n### Assessed type\n\nMath\n\n**0xean (judge) decreased severity to Medium**\n\n**LybraFinance acknowledged**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/223"
+  },
+  {
+   "id": "M-18",
+   "severity": "medium",
+   "title": "Volatile prices and lack of checks on `rigidRedemption()` can cause users to purchase stETH at unwanted prices",
+   "locations": [
+    {
+     "file": "contracts/lybra/pools/base/LybraPeUSDVaultBase.sol",
+     "start_line": 157,
+     "end_line": 168
+    }
+   ],
+   "description": "### Impact\n\nVolatile prices can cause issue when users try to do `rigidRedemption`.\n\n### Proof of Concept\n\nVolatile prices can cause slippage loss when users use `rigidRedemption()`. This function takes PeUSD (stable coin) amount and converts it to WstETH/stETH (variable price). Unfortunately, `rigidRedemption()` does not include `timestamp` or `minAmount` received, meaning this trade can be executed later in time and at a different price than user previously expected.\n\n**Example:**\n\n*   Provider has 100 **wstETH** and **wstETH** price is `$`2000.\n*   User wants to buy 10 **wstETH** and has 20,000 in PeUSD, so they calls `rigidRedemption`.\n*   Now, due to congestion on **ETH** and volatile prices, the transaction could remain stuck in the mempool for a long time.\n*   Finally, the transaction gets executed, but now the wstETH price is `$`2100, not the original `$`2000, so the user receives 9.52 **wstETH** instead of 10 (not counting fees)!\n\n### Recommended Mitigation Steps\n\nBecause of this scenario and others like it, it is recommended to use some sort of slippage protection when users execute trades.\n\n### Assessed type\n\nMEV\n\n**LybraFinance disagreed with severity and confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/221"
+  },
+  {
+   "id": "M-19",
+   "severity": "medium",
+   "title": "`CLOCK_MODE()` will not work properly for Arbitrum or Optimism due to `block.number`",
+   "locations": [
+    {
+     "file": "contracts/lybra/governance/LybraGovernance.sol",
+     "start_line": 152,
+     "end_line": 152
+    }
+   ],
+   "description": "### Proof of Concept\n\nAccording to Arbitrum Docs, `block.number` returns the most recently synced L1 block number. Once per minute, the block number in the `Sequencer` is synced to the actual L1 block number. Using `block.number` as a clock can lead to inaccurate timing.\n\nIt also presents an issue for Optimism because each transaction is it's own block.\n\n### Recommended Mitigation Steps\n\nUse `block.timestamp` rather than `block.number`\n\n### Assessed type\n\nTiming\n\n**LybraFinance commented:**\n > The governance contract only exists on the Ethereum mainnet.\n\n**LybraFinance acknowledged**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/114"
+  },
+  {
+   "id": "M-20",
+   "severity": "medium",
+   "title": "Fixed reward percentage for liquidators in the eUSD vault may cause a liquidation crisis",
+   "locations": [],
+   "description": "To not lose generality, the same issue is present in the `LybraPEUSDVaultBase` contract.\n\nLiquidations are essential for a lending protocol to maintain the over-collateralization of the protocol. Hence, when a liquidation happens, it should increment the collateral ratio of the liquidated position (make it healthier).\n\nThe `LybraEUSDVaultBase` contract has a function named `liquidation`, which is used to liquidate users whose collateral ratio is below the bad collateral ratio, which for the eUSD Vault is 150%. This function incentives liquidators with a fixed reward of 10% of the collateral being liquidated. However, the issue with the fixed compensation is that it will cause a position to get unhealthier during a liquidation when the collateral ratio is 110% or smaller.\n\n### Proof of Concept\n\nTake the following example:\n\n*   USD / ETH price = 1500\n*   Collateral amount = 2 ether\n*   Debt = 2779 eUSD\n\nThe data above will give us a collateral ratio for the position of: 107.9%. The liquidator liquidates the max amount possible, which is 50% of the collateral, one ether, and takes 10% extra for its services; the final collateral ratio will be:\n\n`((2 - 1.1) * 1500) / (2779 - 1500) = 1.055`\n\nThe position got unhealthier after the liquidation, from a collateral ratio of 107.9% to 105%. The process can be repeated until it is no longer profitable for the liquidator leading the protocol to accumulate bad debt.\n\n### Justification\n\nI landed medium on this finding for the following reas",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/72"
+  },
+  {
+   "id": "M-21",
+   "severity": "medium",
+   "title": "Liquidation won't work when bad and safe collateral ratio are set to default values",
+   "locations": [
+    {
+     "file": "contracts/lybra/configuration/LybraConfigurator.sol",
+     "start_line": 127,
+     "end_line": 127
+    }
+   ],
+   "description": "`getBadCollateralRatio()` will revert because of underflow, if `vaultBadCollateralRatio[pool]` and `vaultSafeCollateralRatio[pool]` are set to 0 (i.e. using default ratios 150% and 130% accordingly).\nIt blocks liquidation flow.\n\n### Proof of Concept\n\n1e19 is decremented from value `vaultSafeCollateralRatio[pool]`:\n\nHowever, `vaultSafeCollateralRatio[pool]` can be set to 0, which should mean 160%:\n\nAs a result, incorrect accounting block liquidation when using default values.\n\nAlso, I think this is similar issue, but different impact; therefore, described in this issue. `BadCollateralRatio` can't be set when `SafeCollateralRatio` is default, as `newRatio` must be less than 10%:\n\n### Tools Used\n\nManual Review\n\n### Recommended Mitigation Steps\n\nInstead of internal accessing variables, use functions `getSafeCollateralRatio()` and `getBadCollateralRatio()` in all the occurences because variables can be zero.\n\n### Assessed type\n\nInvalid Validation\n\n**0xean (judge) decreased severity to Medium**\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/44"
+  },
+  {
+   "id": "M-22",
+   "severity": "medium",
+   "title": "Incorrect function call in `LybraRETHVault`'s `getAssetPrice`",
+   "locations": [],
+   "description": "The incorrect function call in the code results in the inability to calculate the asset price properly. This will halt all operations associated with the asset pricing, disrupting the functioning of the entire system.\n\n### Proof of Concept\n\n`LybraRETHVault`'s `getAssetPrice` method currently makes a call to a non-existent function in the rETH contract, `getExchangeRatio()`. The issue appears to be a misunderstanding or miscommunication, as the rETH contract does not provide a `getExchangeRatio()` function. This leads to a failure in the asset price calculation.\n\nThe correct function to call is `getExchangeRate()`, which exists in the rETH contract and provides the exchange rate necessary to determine the asset price.\n\n![](https://i.imgur.com/emneslX.png)\n\n![](https://i.imgur.com/qk9Ae0y.png)\n\n### Tools Used\n\nManual review\n\n### Recommended Mitigation Steps\n\nTo resolve this issue, it is recommended to replace the non-existent function call `getExchangeRatio()` with the correct function `getExchangeRate()`. This correction will ensure that the `getAssetPrice()` method retrieves the correct exchange rate from the rETH contract, allowing the system to calculate the asset price accurately.\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/27"
+  },
+  {
+   "id": "M-23",
+   "severity": "medium",
+   "title": "The relation between the safe collateral ratio and the bad collateral ratio for the PeUSD vaults is not enforced correctly",
+   "locations": [
+    {
+     "file": "contracts/lybra/configuration/LybraConfigurator.sol",
+     "start_line": 127,
+     "end_line": 127
+    },
+    {
+     "file": "contracts/lybra/configuration/LybraConfigurator.sol",
+     "start_line": 202,
+     "end_line": 202
+    }
+   ],
+   "description": "### Lines of code\n\n <br>\n\n### Impact\n\nThe documentation states that:\n\n- \"The PeUSD vault requires a safe collateral rate at least 10% higher than the liquidation collateral rate, providing an additional buffer to protect against liquidation risks.\"\n\nHence, it is important to maintain the invariance between the relation of the safe collateral ratio (SCR) and the bad collateral ratio (BCR). Both functions `setSafeCollateralRatio` and `setBadCollateralRatio` at the `LybraConfigurator` contract run checks to ensure that the relation always holds.\n\nThe former is coded as:\n\nThe latter is coded as:\n\nWe take only the logic clause related to the relationship between the BCR and SCR:\n\nWe can see that the relationship is not coded correctly, we want the SCR always to be at least 10% higher than the BCR, so the correct check should be:\n\n### Proof of Concept\n\nThere is a path of actions that can lead to an SCR and a BCR that do not meet the requirement stated previously. For example:\n\n1. SCR is set to 150%\n2. BCR is also set to 150% (Incorrect requirement pass: 150% <= 150% + 10%)\n\n### Tools Used\n\nManual Review\n\n### Recommended Mitigation Steps\n\nChange:\n\nto:\n\n### Assessed type\n\nInvalid Validation\n\n**LybraFinance confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-06-lybra-findings/issues/3"
+  }
+ ],
+ "notes": ""
+}

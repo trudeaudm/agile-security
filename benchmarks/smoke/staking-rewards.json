@@ -1,0 +1,38 @@
+{
+ "id": "smoke-staking-rewards",
+ "source": "staking-rewards",
+ "tier": "starter",
+ "reference": "Hand-written test case with planted bugs",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "stake updates rewards after increasing the balance, so new stakers collect rewards accrued before they staked",
+   "locations": [
+    {
+     "file": "src/StakingRewards.sol",
+     "contract": "StakingRewards",
+     "function": "stake",
+     "start_line": 56,
+     "end_line": 62
+    }
+   ],
+   "description": "stake increases balanceOf before calling _updateReward. earned() then multiplies the new, larger balance by the whole rewardPerToken increase since the user's last checkpoint, paying a fresh staker rewards for time they were not staked and taking them from other stakers."
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "notifyRewardAmount has no access control: anyone can reset the reward rate and wipe undistributed rewards",
+   "locations": [
+    {
+     "file": "src/StakingRewards.sol",
+     "contract": "StakingRewards",
+     "function": "notifyRewardAmount",
+     "start_line": 79,
+     "end_line": 84
+    }
+   ],
+   "description": "Anyone can call notifyRewardAmount with any reward and duration. It overwrites rewardRate without carrying over the remaining rewards or checking the contract's balance, so an attacker can set the rate to zero (stranding funded rewards) or above the funded amount (making late claims fail)."
+  }
+ ]
+}

@@ -1,0 +1,53 @@
+{
+ "id": "smoke-signature-airdrop",
+ "source": "signature-airdrop",
+ "tier": "starter",
+ "reference": "Hand-written test case with planted bugs",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Signed claims can be replayed: the same signature claims the allocation again and again",
+   "locations": [
+    {
+     "file": "src/SignatureAirdrop.sol",
+     "contract": "SignatureAirdrop",
+     "function": "claim",
+     "start_line": 27,
+     "end_line": 33
+    }
+   ],
+   "description": "claim signs only (account, amount) and records claimed[account] but never checks it or uses a nonce, so the same signature can be submitted repeatedly to drain the airdrop."
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Signature digest omits chain id and contract address, allowing replay on other deployments",
+   "locations": [
+    {
+     "file": "src/SignatureAirdrop.sol",
+     "contract": "SignatureAirdrop",
+     "function": "claim",
+     "start_line": 28,
+     "end_line": 28
+    }
+   ],
+   "description": "The digest is keccak256(account, amount) with no domain separator, so a signature for one deployment or chain is valid on any other deployment that uses the same signer."
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Before setSigner is called, invalid signatures pass because ecrecover returns address(0)",
+   "locations": [
+    {
+     "file": "src/SignatureAirdrop.sol",
+     "contract": "SignatureAirdrop",
+     "function": "claim",
+     "start_line": 29,
+     "end_line": 30
+    }
+   ],
+   "description": "signer starts as address(0). ecrecover returns address(0) for malformed signatures, so until the owner sets a signer anyone can claim any amount with a garbage signature."
+  }
+ ]
+}

@@ -1,0 +1,605 @@
+{
+ "id": "c4-2024-04-renzo",
+ "source": "https://github.com/code-423n4/2024-04-renzo@b5b5b76aeafd26c3607d1f0cda6835934d9e7b9e",
+ "scope": [
+  "contracts/token/EzEthTokenStorage.sol",
+  "contracts/token/EzEthToken.sol",
+  "contracts/Withdraw/WithdrawQueue.sol",
+  "contracts/Withdraw/WithdrawQueueStorage.sol",
+  "contracts/TimelockController.sol",
+  "contracts/Rewards/RewardHandlerStorage.sol",
+  "contracts/Rewards/RewardHandler.sol",
+  "contracts/RestakeManagerStorage.sol",
+  "contracts/RestakeManager.sol",
+  "contracts/RateProvider/BalancerRateProvider.sol",
+  "contracts/RateProvider/BalancerRateProviderStorage.sol",
+  "contracts/Permissions/RoleManager.sol",
+  "contracts/Permissions/RoleManagerStorage.sol",
+  "contracts/Oracle/RenzoOracle.sol",
+  "contracts/Oracle/RenzoOracleStorage.sol",
+  "contracts/Oracle/Mantle/METHShim.sol",
+  "contracts/Oracle/Mantle/METHShimStorage.sol",
+  "contracts/Oracle/Binance/WBETHShimStorage.sol",
+  "contracts/Oracle/Binance/WBETHShim.sol",
+  "contracts/Errors/Errors.sol",
+  "contracts/Deposits/DepositQueueStorage.sol",
+  "contracts/Deposits/DepositQueue.sol",
+  "contracts/Delegation/OperatorDelegator.sol",
+  "contracts/Delegation/OperatorDelegatorStorage.sol",
+  "contracts/Bridge/xERC20/contracts/XERC20.sol",
+  "contracts/Bridge/xERC20/contracts/XERC20Factory.sol",
+  "contracts/Bridge/xERC20/contracts/optimism/OptimismMintableXERC20.sol",
+  "contracts/Bridge/xERC20/contracts/optimism/OptimismMintableXERC20Factory.sol",
+  "contracts/Bridge/L2/xRenzoDepositStorage.sol",
+  "contracts/Bridge/L2/xRenzoDeposit.sol",
+  "contracts/Bridge/L2/PriceFeed/ConnextReceiver.sol",
+  "contracts/Bridge/L2/PriceFeed/CCIPReceiver.sol",
+  "contracts/Bridge/L2/Oracle/RenzoOracleL2.sol",
+  "contracts/Bridge/L2/Oracle/RenzoOracleL2Storage.sol",
+  "contracts/Bridge/L1/xRenzoBridge.sol",
+  "contracts/Bridge/L1/xRenzoBridgeStorage.sol",
+  "contracts/Bridge/Connext/integration/LockboxAdapterBlast.sol",
+  "contracts/Bridge/Connext/libraries/LibConnextStorage.sol",
+  "contracts/Bridge/Connext/libraries/TokenId.sol",
+  "contracts/Bridge/xERC20/contracts/XERC20Lockbox.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-04-renzo-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Withdrawals can be locked forever if recipient is a contract",
+   "locations": [
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 303,
+     "end_line": 303
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 279,
+     "end_line": 279
+    }
+   ],
+   "description": "The `WithdrawQueue` contract allows users to request withdrawals of their ezETH tokens in exchange for a selected asset, such as ETH or an ERC20 token. After a cooldown period, users can call the `claim()` function to receive their withdrawn assets.\n\nWhen the selected asset is ETH, the `claim()` function sends the ETH using the low-level `transfer()` function:\n\nHowever, `transfer()` only forwards 2300 gas, which is not enough for the recipient to execute any non-trivial logic in a `receive()` or fallback function. For instance, it is not enough for Safes (such as this one in use by the protocol) to receive funds, which require `>` 6k gas for the call to reach the implementation contract and emit an event:\n\n*Note: to view the provided image, please see the original submission here.*\n\nIn this case, the impact is higher than that reported by 4naly3er because `claim()` requires the caller to be the same address that initiated the original withdrawal request via `withdraw()`.\n\nIf a user calls `withdraw()` from a contract account like a multisig or smart contract wallet that has a `receive()` function requiring `>2300` gas, their subsequent `claim()` call will fail permanently. The withdrawn ETH will be locked in the `WithdrawQueue` contract forever, leading to loss of funds.\n\n### Proof of Concept\n\n1. Alice calls `withdraw()` from her multisig wallet contract to withdraw 10 ETH worth of ezETH. The multisig contract is the `msg.sender` and gets saved as the withdrawal requester.\n2. ",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/612"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "Incorrect calculation of queued withdrawals can deflate TVL and increase ezETH mint rate",
+   "locations": [
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 327,
+     "end_line": 327
+    },
+    {
+     "file": "contracts/RestakeManager.sol"
+    }
+   ],
+   "description": "The function `OperatorDelegator.getTokenBalanceFromStrategy()` is used by the `RestakeManager` to calculate the protocol TVL, which in turn is used to calculate the amount of ezETH to mint against a given value in collateral tokens.\n\nThis function, however, incorrectly checks for the queued amount of `address(this)` instead of `address(token)`; therefore, consistently failing to consider collaterals in the withdrawal process for calculation:\n\nWithin this code, `queuedShares[address(this)]` will always return `0`; therefore, missing the opportunity to count the contribution of `queuedShares[address(token)]`.\n\n### Impact\n\nAny amount of collateral in the `OperatorDelegator` withdrawal process will not be counted for TVL calculation. This causes the TVL to be low, so more ezETH will be minted for the same amount of collateral, unfairly favoring people who mint ezETH during an `OperatorDelegator` withdrawal, penalizing holders, and those who initiate a `RestakeManager` withdraw.\n\n### Proof of Concept\n\nThe following PoC in Foundry shows how the issue can lead to a decrease in TVL. The PoC can be run in Foundry by using the setup and mock infra provided here.\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nConsider changing the address used for the mapping lookup:\n\n**jatinj615 (Renzo) confirmed**\n\n**Renzo mitigated**\n\n**Status:** Mitigation confirmed. Full details in reports from 0xCiphky, grearlake, Fassi\\_Security, Bauchibred, and LessDupes.\n\n***",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/395"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "ETH withdrawals from EigenLayer always fail due to `OperatorDelegator`'s nonReentrant `receive()`",
+   "locations": [
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 269,
+     "end_line": 269
+    },
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 501,
+     "end_line": 501
+    },
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 265,
+     "end_line": 265
+    }
+   ],
+   "description": "### Vulnerability details\n\nThe `OperatorDelegator.completeQueuedWithdrawal()` function is used by admins to finalize previously initiated withdraws of shares from EigenLayer.\n\nWe note that both this and the OperatorDelegator's `receive()` functions are `nonReentrant`:\n\nHowever, the `receive()` function is normally called by the `EigenPod` in the call stack originated by the L274 `completeQueuedWithdrawal()` when `receiveAsTokens == true` like in this case. This particular instance of reentrancy is not only acceptable but also required to allow ETH redemptions from EigenLayer. However, the `nonReentrant` modifier prevents it.\n\n### Impact\n\nAll withdrawals that include any amount of ETH will be permanently stuck in EigenLayer and won't be redeemable. Only amounts coming from new deposits can be redeemed and the team will have no way to fill the withdrawal queues. To unblock them, the team will necessarily have to upgrade `OperatorDelegator`.\n\n### Proof of Concept\n\nTo prove the concept, it's sufficient to upgrade `OperatorDelegator` on a mainnet fork and initiate a withdrawal that has ETH among the withdrawn strategies.\n\nWhile it would be too bulky to provide a coded PoC, you can find in this GH Gist the Foundry traces of such failed call on a mainnet fork.\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nConsider removing `nonReentrant` from OperatorDelegator's `receive`, or applying the modifier only in case `msg.sender != eigenPod`.\n\n### Assessed type\n\nReentrancy\n\n*",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/368"
+  },
+  {
+   "id": "H-04",
+   "severity": "high",
+   "title": "Withdrawals logic allows MEV exploits of TVL changes and zero-slippage zero-fee swaps",
+   "locations": [
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 499,
+     "end_line": 504
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 217,
+     "end_line": 217
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 220,
+     "end_line": 220
+    },
+    {
+     "file": "contracts/RateProvider/BalancerRateProvider.sol",
+     "start_line": 28,
+     "end_line": 28
+    }
+   ],
+   "description": "Deposit and withdrawal requests can be done immediately with no costs or fees, and both use the current oracle prices and TVL calculation (`deposit`, and `withdraw`). Crucially, the withdrawal amount is calculated at withdrawal request submission time instead of at withdrawal claim time. Any small change in either ezETH value or in the price of a collateral token can be exploited at no cost by MEV. Specifically, if the price increases, a deposit is made before the increase, and a withdrawal request immediately after.\n\nAdditionally, in case of a supported LST's sudden change in price (for example, due to price manipulation, an exploit of that LST, due to consensus layer penalties (slashing), or liquidity issues), external holders of that LST may frontrun the change, deposit the LST into Renzo, and immediately request a withdrawal of another asset (e.g., native ETH). In such situations, Renzo functions as a **zero-slippage zero-fees oracle-price-based DEX** for LSTs and ETH up to the TVL cap for the affected LST. Zero-slippage zero-fee oracle-price-based designs are notoriously vulnerable to both oracle manipulation and oracle latency attacks if not carefully prevented.\n\n### Impact\n\nThe newly introduced frontrunning vector, due to incurring only gas fees, and no fee that is proportional to the size of the \"trade\", allows profitably exploiting most TVL and oracle price changes, and exploiting previously exploitable updates (via Balancer's usage of `getRate()`) and even more prof",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/326"
+  },
+  {
+   "id": "H-05",
+   "severity": "high",
+   "title": "Withdrawals of rebasing tokens can lead to insolvency and unfair distribution of protocol reserves",
+   "locations": [
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol"
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 206,
+     "end_line": 206
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 229,
+     "end_line": 229
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 279,
+     "end_line": 279
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 305,
+     "end_line": 305
+    }
+   ],
+   "description": "The `WithdrawQueue` contract allows users to withdraw their funds in various tokens, including liquid staking derivatives (LSDs) such as stETH. The `withdraw()` function calculates the amount of the specified `_assetOut` token equivalent to the ezETH being withdrawn using the `renzoOracle.lookupTokenAmountFromValue()` function. This amount is then stored in the `amountToRedeem` field of a new `WithdrawRequest` struct, which is added to the user's `withdrawRequests` array and the token's `claimReserve`.\n\nWhen the user later calls `claim()`, the contract transfers the `amountToRedeem` to the user via the `IERC20.transfer()` function.\n\nHowever, this implementation does not properly handle rebasing tokens like stETH. The stETH balance of the `WithdrawQueue` can change between the time a withdrawal is recorded and when it is claimed, even though the contract's stETH shares remain constant.\n\nIf the stETH balance decreases during this period due to a rebasing event (e.g., a slashing of the staked ETH), the `amountToRedeem` stored in the `WithdrawRequest` may exceed the contract's actual stETH balance at the time of claiming. As a result, the withdrawal can fail or result in the user receiving a larger share of the total protocol reserves than intended.\n\nThe issue can be illustrated by comparing the behavior of withdrawals for non-rebasing and rebasing LSDs:\n\n1. Non-rebasing LSD (e.g., wBETH):\n    - User A requests a withdrawal of 10 wBETH (worth 10 ETH) from the protocol.\n    - Whil",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/282"
+  },
+  {
+   "id": "H-06",
+   "severity": "high",
+   "title": "The amount of `xezETH` in circulation will not represent the amount of `ezETH` tokens 1:1",
+   "locations": [
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 204,
+     "end_line": 204
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 414,
+     "end_line": 414
+    },
+    {
+     "file": "contracts/Bridge/L1/xRenzoBridge.sol",
+     "start_line": 139,
+     "end_line": 139
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 592,
+     "end_line": 592
+    },
+    {
+     "file": "contracts/Bridge/xERC20/contracts/XERC20Lockbox.sol",
+     "start_line": 126,
+     "end_line": 135
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 434,
+     "end_line": 442
+    },
+    {
+     "file": "contracts/Bridge/L1/xRenzoBridge.sol"
+    }
+   ],
+   "description": "The protocol allows to deposit `ETH`/`WETH` (or the specific chain native currency) on a supported L2 in order to mint `ezETH` tokens, this is the process:\n\n1. User mints `xezETH` on L2s via `xRenzoDeposit::deposit()` in exchange for either `ETH` or `WETH`. The `xezETH` are minted based on the **current** `ezETH` valuation.\n2. After some time the bridge sweepers transfer the `ETH`/`WETH` collected to the L1, via `xRenzoDeposit::sweep()`. The funds are transferred to the `xRenzoBridge` contract on L1 via Connext.\n3. Connext calls `xRenzoBridge::xReceive()` on L1 which will receive the `ETH`/`WETH` and deposit them in the protocol via `RestakeManager::depositETH()`. This will mint `ezETH` tokens based on the **current** `ezETH` valuation, the `ezETH` tokens will then be locked in the lockbox in exchange for `xezETH`, which are then immediately burned because an equivalent amount should have already been minted on the L2 during step `1`.\n\nTheoretically, the amount of `xezETH` tokens minted during step `1` should be the same as the amount of `ezETH` tokens minted during step `3`, but because on both steps the tokens are minted at the current valuation, and the valuation changes over time, there will be a discrepancy between the amount of `xezETH` and `ezETH` tokens in circulation.\n\nThis is an issue because `XERC20Lockbox::withdraw()` always exchanges `xezETH` for `ezETH` 1:1.\n\n### Impact\n\nThe price of `ezETH` is expected to increase over time. This will create a situation where t",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/145"
+  },
+  {
+   "id": "H-07",
+   "severity": "high",
+   "title": "DOS of `completeQueuedWithdrawal` when ERC20 buffer is filled",
+   "locations": [
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 299,
+     "end_line": 303
+    },
+    {
+     "file": "contracts/Deposits/DepositQueue.sol",
+     "start_line": 134,
+     "end_line": 137
+    }
+   ],
+   "description": "### Issue Description\n\nWhen the `OperatorDelegator::completeQueuedWithdrawal` function is invoked to finalize a withdrawal from EL, it attempts to utilize the accumulated ERC20 tokens to fill the ERC20 withdrawal buffer, as demonstrated in the code snippet below:\n\nThe function iterates over the withdrawn tokens array and, for each token, checks if the withdrawal buffer needs filling. If required, the function attempts to call the `depositQueue::fillERC20withdrawBuffer` function, which is responsible for directing the ERC20 to the withdrawal queue contract to fill the buffer.\n\nThe issue arises because the `depositQueue::fillERC20withdrawBuffer` function can only be accessed by the `RestakeManager` contract, as it enforces the `onlyRestakeManager` modifier, as depicted below:\n\nConsequently, when the `completeQueuedWithdrawal` function attempts this call, it reverts because `OperatorDelegator` lacks access to the `depositQueue::fillERC20withdrawBuffer` function. This results in the entire withdrawal completion call reverting, rendering it impossible for the admin to retrieve funds from EL.\n\nIn summary, this issue triggers a persistent DOS of the `OperatorDelegator::completeQueuedWithdrawal` function, preventing the protocol and users from withdrawing funds from EL and resulting in a loss of funds.\n\n### Impact\n\nPersistent DOS of the `OperatorDelegator::completeQueuedWithdrawal` function, preventing the protocol from withdrawing funds from EL and leading to fund losses for the pro",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/87"
+  },
+  {
+   "id": "H-08",
+   "severity": "high",
+   "title": "Incorrect withdraw queue balance in TVL calculation",
+   "locations": [],
+   "description": "When calculating TVL it iterates over all the operator delegators and inside it iterates over all the collateral tokens. \n\nHowever, the balance of `withdrawQueue` is incorrectly fetched, specifically this line:\n\nIt uses an incorrect index of the outer loop `i` to access the `collateralTokens`. `i` belongs to the operator delegator index, thus the returned value will not represent the real value of the token. For instance, if there is 1 OD and 3 collateral tokens, it will add the balance of the first token 3 times and neglect the other 2 tokens. If there are more ODs than collateral tokens, the the execution will revert (index out of bounds).\n\nThis calculation impacts the TVL which is the essential data when calculating mint/redeem and other critical values. A miscalculation in TVL could have devastating results.\n\n### Proof of Concept\n\nA simplified version of the function to showcase that the same token (in this case `address(1)`) is emitted multiple times and other tokens are untouched:\n\n### Recommended Mitigation Steps\n\nChange to `collateralTokens[j]`.\n\n### Assessed type\n\nMath\n\n**jatinj615 (Renzo) confirmed and commented:**\n > Yeah, the index should be `j` not `i`. \n\n**Renzo mitigated**\n\n**Status:** Mitigation confirmed. Full details in reports from 0xCiphky, grearlake, Fassi\\_Security, Bauchibred, and LessDupes.\n\n***",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/28"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Withdrawals can fail due to deposits reverting in `completeQueuedWithdrawal()`",
+   "locations": [
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 265,
+     "end_line": 265
+    },
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 168,
+     "end_line": 168
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 491,
+     "end_line": 491
+    }
+   ],
+   "description": "The `OperatorDelegator.completeQueuedWithdrawal()` function serves to finalize a queued withdrawal consisting of different tokens, sending the withdrawn tokens to the `WithdrawQueue` contract up to the buffer amount, and depositing any excess tokens back into the corresponding EigenLayer strategy.\n\nThe issue is that the call to `strategyManager.depositIntoStrategy()` used to deposit any amount of excess tokens back into EigenLayer may revert, which would cause the entire `completeQueuedWithdrawal()` transaction to revert.\n\nThere are a couple reasons why `depositIntoStrategy()` may revert:\n\n1. In `StrategyManager.depositIntoStrategy()`, the number of shares returned by the strategy is verified to be `> 0`. If the strategy mints shares at less than a 1:1 ratio, this can cause the transaction to revert, as the amount being deposited back may be as small as 1 wei.\n2. EigenLayer's stETH and wBETH strategies both implement per-transaction and total deposit limits (stETH, wBETH):\n    - If the deposit limit of a strategy has been reached, attempting to complete a queued withdrawal containing any amount over the `WithdrawQueue`'s buffer of the strategy's token will fail.\n    - If the amount being redeposited is large enough, it may surpass the per-deposit limit.\n\nThis issue forces the `withdrawQueueAdmin` (which is a separate entity from the `nativeEthRestakeAdmin` affected) to set the buffer for the affected token high enough for the full amount being withdrawn to be transferred to t",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/604"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Withdrawals and Claims are meant to be pausable, but it is not possible in practice",
+   "locations": [
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 13,
+     "end_line": 13
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 206,
+     "end_line": 206
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 279,
+     "end_line": 279
+    }
+   ],
+   "description": "### Impact\n\nAdministrator is not able to pause users' withdrawals and claims as expected.\n\n### Proof of Concept\n\nThe `WithdrawQueue` contract inherits `PausableUpgradable` to provide pausing capabilities to the administrator on users' withdrawals and claims.\nThe contract correctly exposes the `_pause()` and `_unpause()` internal functions through access restricted external functions.\n\nHowever, none of the functions implement the `whenNotPaused` modifier. This is especially problematic for user-accessible functions: `withdraw` and `claim`.\n\n### Recommended Mitigation Steps\n\nConsider implementing `whenNotPaused` modifier on `claim` and `withdraw` functions. The following patch implements such a fix.\n\n*Note: The patch can be applied with `git apply`.*\n\n### Assessed type\n\nContext\n\n**jatinj615 (Renzo) confirmed**\n\n**Renzo mitigated**\n\n**Status:** Mitigation confirmed. Full details in reports from 0xCiphky, grearlake, Fassi\\_Security, LessDupes, and Bauchibred.\n\n***",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/569"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "Fixed hearbeat used for price validation is too stale for some tokens",
+   "locations": [
+    {
+     "file": "contracts/Bridge/L2/Oracle/RenzoOracleL2.sol",
+     "start_line": 13,
+     "end_line": 13
+    },
+    {
+     "file": "contracts/Bridge/L2/Oracle/RenzoOracleL2.sol",
+     "start_line": 52,
+     "end_line": 52
+    }
+   ],
+   "description": "### Impact\n\nThe stale period `86400 + 60 seconds` used for the oracle price validation is too short for some tokens like `ezETH` for example on Arbitrum. This could lead to the protocol consuming stale prices on Arbitrum.\n\n### Proof of Concept\n\nIn both `RenzoOracle` and `RenzoOracleL2`, the hearbeat period `MAX_TIME_WINDOW` is set to `86400 + 60; // 24 hours + 60 seconds`. In the functions `RenzoOracleL2::getMintRate` and `RenzoOracle::lookupTokenValue`, a validation checks sees if the price data fed by Chainlink's price feed aggregators is stale depending if the period of `24 hours + 60 seconds` has passed. Example :\n\nThe problem is that depending on the token and the chain, the same period can be considered too small or too stale.\n\nLet's consider the ezETH/ETH oracles on different chains:\n\n- On Ethereum, the oracle will update the price data every `~24 hours`.\n- On Arbitrum, the oracle will update the price data every `~6 hours`.\n- On Linea, the oracle will update the price data every `24 hours`.\n\nThis means that on Arbitrum, `24 hours` can be considered too large for the stale period which will cause the function `RenzoOracleL2::getMintRate` to return stale data.\n\n### Recommended Mitigation Steps\n\nIt is recommended to store a mapping that would record the hearbeat parameter for the stale period of each token and for every different chain.\n\n### Assessed type\n\nOracle\n\n**jatinj615 (Renzo) acknowledged**\n\n*Note: For full discussion, see here.*\n\n***",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/563"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "Price updating mechanism can break",
+   "locations": [
+    {
+     "file": "CCIPReceiver.sol"
+    }
+   ],
+   "description": "Renzo uses `CCIP` to send price updates from `L1 -> L2` using:\n\nThe `CCIP` architecture allows for simultaneous `CCIP` calls to be made from one address.\n\nHowever, there is a caveat. As per Chainlink Docs, under the second header:\n\n> If a user sends multiple messages and the first message isn't successfully delivered and goes into a manual execution mode, does that mean all subsequent messages from the user will also be stuck?\n> \n> It depends. If a message goes into manual execution mode due to receiver errors (unhandled exceptions or gas limit issues), subsequent messages don't get automatically blocked, unless they would encounter the same error. \n> \n> However, suppose a message goes into manual execution mode after the Smart Execution time window expires (currently 8 hours). In that case, subsequent messages must wait for the first message to be processed to maintain the default sequence.\n\nIf a message fails, it can be manually executed, but after the `Smart Execution time window` expires, which is `8 hours` at the moment, all subsequent messages will fail until the `failing message` will succeed.\n\nThe problem is that on the `L2` side of things, in `CCIPReceiver.sol`, the reverts are not handled gracefully. This can easily lead to a `CCIP` call that can never be executed, thus resulting in a Denial of Service.\n\nThese are the failure points during the `_ccipReceive()` call, that can lead to a `CCIP` call not being able to be delivered, called by a **honest party**, marked b",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/519"
+  },
+  {
+   "id": "M-05",
+   "severity": "medium",
+   "title": "`calculateTVL` may run out of gas for modest number of operators and tokens breaking deposits, withdrawals, and trades",
+   "locations": [
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 289,
+     "end_line": 310
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 302,
+     "end_line": 302
+    },
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 332,
+     "end_line": 332
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 307,
+     "end_line": 307
+    },
+    {
+     "file": "contracts/Oracle/RenzoOracle.sol",
+     "start_line": 75,
+     "end_line": 75
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 500,
+     "end_line": 504
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 217,
+     "end_line": 217
+    },
+    {
+     "file": "contracts/RateProvider/BalancerRateProvider.sol",
+     "start_line": 31,
+     "end_line": 31
+    }
+   ],
+   "description": "The `calculateTVLs` function in the `RestakeManager` contains two nested loops: one loop for each operator delegator (OD), and an internal loop for each token. In each internal loop:\n\n- The OD's `getTokenBalanceFromStrategy` function is called for the token, which in turn calls the Eigenlayer strategy for the shares balance.\n- The `renzoOracle` is called for the token value, which in turns calls the respective oracle.\n- Additionally, memory is allocated for all the results and intermediate call outputs, incurring high quadratic memory expansion costs.\n\nDue to the the nested loop structure, the gas consumption in the case of several operator delegators, and several tokens used is quadratic: `n-OD x n-Tokens`. Crucially, this method is called in most user flows: deposits, withdrawals, and Balancer trades.\n\n### Impact\n\nAn even small number of operators and supported tokens will render the protocol unusable, up to running out of block gas limit.\n\nCurrently, with 1 OD and 2 tokens, `calculateTVLs` consumes approximately 450K gas (see the example transaction gas profiling section).\n\nFor reasonable values, such as 12 ODs and 12 tokens (Eigenlayer supports 12 tokens), there would be **144** nested loop iterations instead of just 2 iterations in the current version and configuration. A simple extrapolation, without adding the cost of operations added in the new version, and without estimating the additional quadratic memory expansion costs, would suggest that 144 iterations, instead o",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/514"
+  },
+  {
+   "id": "M-06",
+   "severity": "medium",
+   "title": "`L1::xRenzoBridge` and `L2::xRenzoBridge` uses the `block.timestamp` as dependency, which can cause issues",
+   "locations": [
+    {
+     "file": "contracts/Bridge/L1/xRenzoBridge.sol",
+     "start_line": 216,
+     "end_line": 216
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 345,
+     "end_line": 345
+    }
+   ],
+   "description": "In `L1::xRenzoBridge` the `block.timestamp` from L1 is encoded and sent to L2. When the message is delivered from L1 to L2  with `xRenzoBridge::_updatePrice()`, the function checks the `block.timestamp` like this:\n\nThis check is done to not allow future timestamps for updating the price But the timestamps between two chains L1 and L2 are different for chain like Arbitrum as there's a possibility that the sequencer fails to post batches on the parent chain (for example, Ethereum) for a period of time.\n\nAccording to the Arbitrum docs:\n\n> **Timestamp boundaries of the sequencer**\n>\n> As mentioned, block timestamps are usually set based on the sequencer's clock. Because there's a possibility that the sequencer fails to post batches on the parent chain (for example, Ethereum) for a period of time, it should have the ability to slightly adjust the timestamp of the block to account for those delays and prevent any potential reorganisations of the chain. To limit the degree to which the sequencer can adjust timestamps, some boundaries are set, currently to 24 hours earlier than the current time, and 1 hour in the future.\n\nSo the issue is that timestamp validation for `_updatePrice()` won't be effective and can reject validation both l2 tiimestamp is not related to l1 timestamp\n\n> Block timestamps on Arbitrum are not linked to the timestamp of the L1 block. They are updated every L2 block based on the sequencer's clock. These timestamps must follow these two rules:\n>\n> 1. Must be alwa",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/502"
+  },
+  {
+   "id": "M-07",
+   "severity": "medium",
+   "title": "Lack of slippage and deadline during withdraw and deposit",
+   "locations": [
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 229,
+     "end_line": 229
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 317,
+     "end_line": 317
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 565,
+     "end_line": 565
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 605,
+     "end_line": 605
+    }
+   ],
+   "description": "When users call `withdraw()` to burn their `ezETH` and receive redemption amount in return, there is no provision to provide any slippage & deadline params. This is necessary because the `withdraw()` function uses values from the oracle and the users may get a worse rate than they planned for.\n\nAdditionally, the `withdraw()` function also makes use of calls to `calculateTVLs()` to fetch the current `totalTVL`. The `calculateTVLs()` function makes use of oracle prices too. Note that though there is a `MAX_TIME_WINDOW` inside these oracle lookup functions, the users are forced to rely on this hardcoded value & can't provide a deadline from their side.\nThese facts are apart from the consideration that users' call to `withdraw()` could very well be unintentionally/intentionally front-run which causes a drop in `totalTVL`. <br>\n\nIn all of these situations, users receive less than they bargained for and, hence, a slippage and deadline parameter is necessary.\n\nSimilar issue can be seen inside `deposit()` and `depositETH()`.\n\n### Recommended Mitigation Steps\n\nAllow users to pass a slippage tolerance value and a deadline parameter while calling these functions.\n\n**jatinj615 (Renzo) disputed and commented:**\n > Oracle updates the value every 24 hours and technically, it creates an arbitrage opportunity which will not be beneficial to users as they will arbitraging 1 days reward share and losing on 7 days rewards due to `coolDownPeriod`. \n>\n> We need the warden to provide a POC of delta",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/484"
+  },
+  {
+   "id": "M-08",
+   "severity": "medium",
+   "title": "Not handling the failure of cross chain messaging",
+   "locations": [
+    {
+     "file": "contracts/Bridge/L1/xRenzoBridge.sol",
+     "start_line": 175,
+     "end_line": 175
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 510,
+     "end_line": 510
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 168,
+     "end_line": 168
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 204,
+     "end_line": 204
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 565,
+     "end_line": 565
+    },
+    {
+     "file": "contracts/Oracle/RenzoOracle.sol",
+     "start_line": 146,
+     "end_line": 146
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 414,
+     "end_line": 414
+    }
+   ],
+   "description": "If the `xReceive` function fails to handle reverts properly, it could result in funds getting stuck. This can happen for example when:\n\n- Depositing into L2 when protocol on L1 is paused: because pausing is not defined on L2.\n- Depositing large amount on L2: because it is not enforced to deposit less than a limit on L2\n- Depositing too small amount on L2: because the `ezETH` rate on L1 and L2 could be different.\n\n### Proof of Concept\n\nFailure to handle errors in the `xReceive` function as outlined by Connext can lead to funds becoming inaccessible. See here.\n\nThis can happen in several scenarios within the `xRenzoBridge` contract:\n\n1. If the deposited amount on L2 exceeds the `maxDepositTVL` limit set on L1, the deposit will fail when bridged to L1. This could occur if an attacker uses a large flash loan of `WETH` to deposit on L2 and then swaps the minted `xezETH` to repay the flash loan.\n\n2. If the protocol on L1 is paused, the deposit made on L2 will be successful and equivalent `xezETH` will be minted, but when it is bridged to L1, it will fail. This is because no pausing mechanism is defined on L2 to be aligned with L1.\n\n3. If the deposited amount on L2 is too low so that when it is bridged to L1, minted amount of `ezETH` becomes zero, it will fail. This can happen if between the deposit on L2 and bridging to L1, the TVL increases while total supply of `ezETH` does not change. By doing so, each `ezETH` is worth more than before. So, when that small amount of `WETH` is go",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/373"
+  },
+  {
+   "id": "M-09",
+   "severity": "medium",
+   "title": "Deposits will always revert if the amount being deposited is less than the `bufferToFill` value",
+   "locations": [
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 491,
+     "end_line": 491
+    },
+    {
+     "file": "contracts/Delegation/OperatorDelegator.sol",
+     "start_line": 143,
+     "end_line": 143
+    }
+   ],
+   "description": "The `deposit` function in the `RestakeManager` contract enables users to deposit ERC20 whitelisted collateral tokens into the protocol. It first checks the withdrawal buffer and fills it up using some or all of the deposited amount if it is below the buffer target. The remaining amount is then transferred to the operator delegator and deposited into EigenLayer.\n\nThe current issue with this implementation is that if the amount deposited is less than `bufferToFill`, the full amount will be used to fill the withdrawal buffer, leaving the amount value as zero.\n\nSubsequently, the function will approve the zero amount to the operator delegator and call `deposit` on the operator delegator. However, as seen in the `OperatorDelegator` contract's `deposit` function below, a zero deposit will be reverted.\n\n### Impact\n\nSeverity: Medium. User deposits will always revert if the amount being deposited is less than the `bufferToFill` value.\n\nLikelihood: High. Depending on the set amount for the withdrawal buffer, this could be a common occurrence.\n\n### Recommendation\n\nTo address this issue, the `deposit` function can be modified to only approve the amount to the operator delegator and call `deposit` on the operator delegator if the amount is greater than zero.\n\n**jatinj615 (Renzo) confirmed**\n\n**Renzo mitigated**\n\n**Status:** Mitigation confirmed. Full details in reports from 0xCiphky, grearlake, Fassi\\_Security, LessDupes, and Bauchibred.\n\n***",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/198"
+  },
+  {
+   "id": "M-10",
+   "severity": "medium",
+   "title": "Potential arbitrage opportunity in the `xRenzoDeposit` L2 contract",
+   "locations": [
+    {
+     "file": "contracts/Bridge/L1/xRenzoBridge.sol",
+     "start_line": 210,
+     "end_line": 210
+    },
+    {
+     "file": "contracts/RateProvider/BalancerRateProvider.sol",
+     "start_line": 29,
+     "end_line": 29
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 310,
+     "end_line": 310
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 456,
+     "end_line": 456
+    }
+   ],
+   "description": "The `sendPrice` function in the `xRenzoBridge` contract calls the `getRate` function to retrieve the current price of ezETH to ETH and broadcasts it to Layer 2 networks. Subsequently, the price is received by either the `ConnextReceiver` or `CCIPReceiver` and invokes the `updatePrice` function in the `xRenzoDeposit` contract on L2. However, a potential opportunity exists where a user can monitor the L1 mempool for the `sendPrice` function call, observe the new price, and sandwich it if profitable.\n\nUpon detecting a favourable price change, the user could mint xezETH on L2 before the price adjustment takes effect. Subsequently, when the price change is finalized, the user can sell the xezETH on a protocol that reads the price from the **getRate** function in the **xRenzoDeposit** contract, thus profiting from the price discrepancy.\n\n### Impact\n\nSeverity: Medium. This will allow users to exploit price changes by minting xezETH at a favourable rate before the price update is reflected.\n\nLikelihood: High. Given the visibility of transactions in the mempool and the potential for arbitrage opportunities, it is likely that users will attempt to exploit this.\n\n### Recommendation\n\nSince there are two fees associated with L2 deposits, this should help minimize this problem. Additionally, as ezETH is more on the stable side, it is less prone to significant price fluctuations. However, continuous monitoring and adjustment of the update frequency may be necessary to prevent potential expl",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/135"
+  },
+  {
+   "id": "M-11",
+   "severity": "medium",
+   "title": "Fetched price from the oracle is not stored in `xRenzoDeposit`",
+   "locations": [
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 204,
+     "end_line": 204
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 286,
+     "end_line": 301
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 303,
+     "end_line": 359
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 330,
+     "end_line": 330
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 320,
+     "end_line": 322
+    }
+   ],
+   "description": "Failure to store the fetched price from the oracle in the storage variables of the `xRenzoDeposit` contract can result in several important issues.\n\n### Proof of Concept\n\n**Price Fetching on Deposit**: When a deposit is made in `xRenzoDeposit`, the `getMintRate` function fetches the price of `ezETH`.\n\n**Oracle vs. Storage**: If an oracle is defined, the function retrieves the price from the oracle. Otherwise, it reads the price from the storage variable `lastPrice`, which is updated by the `updatePrice` function.\n\n**First Issue - Inaccurate Price Usage:** The first issue arises when the oracle is used to fetch the price but is not stored in the storage variables. Subsequent calls to `getMintRate` after the oracle is undefined may use the outdated price from storage instead of the most recent one fetched from the oracle. This leads to inaccurate pricing and potential financial losses. For example:\n\n1. Suppose, the price is updated to 1 ether now, so the storage variables are `lastPrice = 1 ether` and `lastPriceTimestamp = k` (k is the timestamp of now).\n2. Now, the oracle is defined by owner.\n3. 3 hours later, a deposit is made, so `getMintRate` uses the oracle to fetch the price and returns the values from the oracle. For example the oracle returns `oraclePrice = 1.02 ether` and `oracleTimestamp = k + 3 hours`.\n4. The owner sets the orcale undefined again by setting its address to zero.\n5. After 2 hours, another deposit is made. So, `getMintRate` uses the storage variable aga",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/117"
+  },
+  {
+   "id": "M-12",
+   "severity": "medium",
+   "title": "Incorrect exchange rate provided to Balancer pools",
+   "locations": [
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol"
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 456,
+     "end_line": 456
+    },
+    {
+     "file": "contracts/Bridge/L2/xRenzoDeposit.sol",
+     "start_line": 227,
+     "end_line": 227
+    }
+   ],
+   "description": "The `xRenzoDeposit` contract, apart from being the entry point for deposits on L2s, also acts as a rate provider for Balancer pools on L2s, allowing them to determine the exchange rate between `xezWETH` and `WETH` tokens. Rate providers are crucial for Balancer pools to calculate token prices and determine yield protocol fees during joins and exits, as explained in the Balancer documentation.\n\nHowever, the `getRate()` function in `xRenzoDeposit` does not provide the correct exchange rate. It simply returns the `lastPrice` state variable, which:\n\n- May be stale if `updatePrice()` or `updatePriceByOwner()` have not been called recently.\n- May be older than the rate provided by `oracle.getMintRate()`.\n- Can be different from the rate at which xezETH are minted in `_deposit()`, which uses the newest of the oracle and internal `lastPrice` values, opening up arbitrage opportunities.\n\n### Impact\n\nBy providing an incorrect and potentially outdated exchange rate, `xRenzoDeposit` can cause Balancer pools to misprice `xezWETH` relative to `WETH`. This can lead to incorrect yield calculations and enable manipulation of pool joins and exits.\n\n### Proof of Concept\n\n1. `xRenzoDeposit` is set as the rate provider between `xezWETH` and `WETH` for a Balancer pool.\n2. The price of `ezETH` relative to `ETH` changes on L1, but the receiver fails and `updatePrice()` is not called on `xRenzoDeposit`.\n3. However, the oracle feed still provides accurate data.\n4. A user executes an operation on a WETH",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/113"
+  },
+  {
+   "id": "M-13",
+   "severity": "medium",
+   "title": "Pending withdrawals prevent safe removal of collateral assets",
+   "locations": [
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 316,
+     "end_line": 321
+    },
+    {
+     "file": "contracts/Withdraw/WithdrawQueue.sol",
+     "start_line": 279,
+     "end_line": 279
+    },
+    {
+     "file": "contracts/RestakeManager.sol"
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 220,
+     "end_line": 220
+    },
+    {
+     "file": "contracts/RestakeManager.sol",
+     "start_line": 244,
+     "end_line": 244
+    }
+   ],
+   "description": "### Vulnerability details\n\nThe `RestakeManager` contract allows the admin to add and remove collateral tokens that are accepted for deposits into the protocol via the `addCollateralToken()` and `removeCollateralToken()` functions.\n\nFrom the protocol team:\n\n> (In order to) remove a collateral token we can withdraw full and increase the withdraw buffer to let users withdraw it.\n\nHowever, since users cannot be forced to claim their withdrawals, it is always possible that a significant amount of the collateral token remains in the `WithdrawQueue` indefinitely in outstanding withdrawals.\n\nIn that case, calling `removeCollateralToken()` for that token would break accounting in the protocol. The `ezETH` total supply would still reflect the amounts that were burned to initiate those withdrawals, but the token balance in the `WithdrawQueue` would no longer be counted towards the TVL.\n\n### Impact\n\nThe `RestakeManager` admin is unable to safely remove a collateral token. Removing the token anyway would inflate the `ezETH` mint and redeem rate compared to the actual backing collateral value.\n\n### Proof of Concept\n\nAssume `token1` has a balance of `Y` in the `WithdrawQueue` from pending user withdrawals. If `removeCollateralToken(token1)` is called:\n\n1. `token1` is removed from the `collateralTokens` array.\n2. `token1` balance of `Y` is still in `WithdrawQueue` but no longer counted in `totalTVL`.\n3. Mint rate for `ezETH` increases since `totalTVL` is lower but `ezETH` total supply is unc",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/103"
+  },
+  {
+   "id": "M-14",
+   "severity": "medium",
+   "title": "stETH/ETH feed being used opens up to 2 way `deposit<->withdrawal` arbitrage",
+   "locations": [],
+   "description": "The stETH/ETH oracle is not a exchange rate feed, it's a Market Rate Feed, while other feeds are exchange rate feeds.\n\nThis opens up ezETH to be vulnerable to:\n- Market Rate Manipulations.\n- Sentiment based Price Action.\n- Duration based discounts.\n\n### POC\n\nThis opens up to arbitrage anytime stETH trades at a discount (see Liquidations on the 13th of April).\n\nHad withdrawals been open, the following could have been possible:\n- Deposit stETH before the Depeg (front-run oracle update).\n- Get ezETH.\n- Withdraw stETH after the depeg (1% a day, around 365% APR).\n\nAs well as:\n- stETH market depegs.\n- Deposit ETH for ezETH.\n- Withdraw stETH at premium (about 1% arbitrage, around 365% APR).\n\n### Mitigation\n\nI believe the withdrawal logic needs to be rethought to be denominated in ETH. The suggested architecture would look like the following:\n- Deposit of ETH or LSTs, estimated via a pessimistic exchange rate.\n- Withdraw exclusively ETH, while pricing in slashing, discounts and operative costs.\n\n### Assessed type\n\nOracle\n\n**jatinj615 (Renzo) acknowledged and commented:**\n > Expected Behaviour.\n\n**alcueca (judge) commented:**\n > It is debatable whether the market or exchange rate is the real price. The market price is the price for an instant trade, while the exchange rate is the price for a trade in the terms of the stETH contract. Renzo is not even using a real market price, which would be retrieved from a DEX. Whatever the choice of oracle, there will be some arbitrage opportunitie",
+   "url": "https://github.com/code-423n4/2024-04-renzo-findings/issues/13"
+  }
+ ],
+ "notes": ""
+}

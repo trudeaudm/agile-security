@@ -1,0 +1,38 @@
+{
+ "id": "smoke-eth-vault",
+ "source": "eth-vault",
+ "tier": "starter",
+ "reference": "Hand-written test case with planted bugs",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Reentrancy in withdraw lets an attacker drain other users' ETH",
+   "locations": [
+    {
+     "file": "src/EthVault.sol",
+     "contract": "EthVault",
+     "function": "withdraw",
+     "start_line": 32,
+     "end_line": 41
+    }
+   ],
+   "description": "withdraw sends ETH with a low-level call before reducing the caller's balance, and the subtraction is unchecked. A contract can re-enter withdraw from its receive hook and withdraw its balance repeatedly, draining the vault."
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "transferOwnership has no access control, so anyone can take ownership and call emergencyWithdraw",
+   "locations": [
+    {
+     "file": "src/EthVault.sol",
+     "contract": "EthVault",
+     "function": "transferOwnership",
+     "start_line": 43,
+     "end_line": 46
+    }
+   ],
+   "description": "transferOwnership lacks the onlyOwner modifier. Any account can make itself owner and then call emergencyWithdraw to send the whole balance to itself."
+  }
+ ]
+}

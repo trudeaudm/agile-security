@@ -39,6 +39,8 @@ src/agile_audit/
   workspace.py         isolated copies of the prepared project
   report/              Markdown and JSON report, PoC files
   pipeline.py          the stage sequence, checkpoints, time and spend limits per stage
+  bench/               benchmark: case format, Code4rena importer, judge, scores, runner
+benchmarks/            smoke suite and 18 past Code4rena contests (see benchmarks/README.md)
   models.py            shared types (Signal, Candidate, Finding, ...)
   tiers.py             tier config loader
   cli.py               `agile` command
@@ -53,6 +55,7 @@ docker/sandbox/build.sh                      # once; about a minute
 .venv/bin/agile intake tests/fixtures/simple-vault --tier starter
 .venv/bin/agile static tests/fixtures/simple-vault
 ANTHROPIC_API_KEY=... .venv/bin/agile audit tests/fixtures/simple-vault --tier starter --job-dir jobs/demo
+ANTHROPIC_API_KEY=... .venv/bin/agile bench run benchmarks/smoke
 .venv/bin/pytest -q                          # Docker tests skip when the image is missing
 ```
 

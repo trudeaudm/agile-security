@@ -1,0 +1,431 @@
+{
+ "id": "c4-2024-06-size",
+ "source": "https://github.com/code-423n4/2024-06-size@4c61f1a5d07e3a201c1990546dd8905b2d2ddf92",
+ "scope": [
+  "src/Size.sol",
+  "src/SizeStorage.sol",
+  "src/SizeView.sol",
+  "src/SizeViewData.sol",
+  "src/libraries/AccountingLibrary.sol",
+  "src/libraries/CapsLibrary.sol",
+  "src/libraries/DepositTokenLibrary.sol",
+  "src/libraries/Errors.sol",
+  "src/libraries/Events.sol",
+  "src/libraries/LoanLibrary.sol",
+  "src/libraries/Math.sol",
+  "src/libraries/Multicall.sol",
+  "src/libraries/OfferLibrary.sol",
+  "src/libraries/RiskLibrary.sol",
+  "src/libraries/YieldCurveLibrary.sol",
+  "src/libraries/actions/BuyCreditLimit.sol",
+  "src/libraries/actions/BuyCreditMarket.sol",
+  "src/libraries/actions/Claim.sol",
+  "src/libraries/actions/Compensate.sol",
+  "src/libraries/actions/Deposit.sol",
+  "src/libraries/actions/Initialize.sol",
+  "src/libraries/actions/Liquidate.sol",
+  "src/libraries/actions/LiquidateWithReplacement.sol",
+  "src/libraries/actions/Repay.sol",
+  "src/libraries/actions/SelfLiquidate.sol",
+  "src/libraries/actions/SellCreditLimit.sol",
+  "src/libraries/actions/SellCreditMarket.sol",
+  "src/libraries/actions/SetUserConfiguration.sol",
+  "src/libraries/actions/UpdateConfig.sol",
+  "src/libraries/actions/Withdraw.sol",
+  "src/oracle/IPriceFeed.sol",
+  "src/oracle/PriceFeed.sol",
+  "src/token/NonTransferrableScaledToken.sol",
+  "src/token/NonTransferrableToken.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-06-size-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "When `sellCreditMarket()` is called to sell credit for a specific cash amount, the protocol might receive a lower swapping fee than expected",
+   "locations": [
+    {
+     "file": "src/libraries/AccountingLibrary.sol",
+     "start_line": 249,
+     "end_line": 249
+    },
+    {
+     "file": "src/libraries/AccountingLibrary.sol",
+     "start_line": 256,
+     "end_line": 256
+    },
+    {
+     "file": "src/libraries/AccountingLibrary.sol",
+     "start_line": 253,
+     "end_line": 256
+    },
+    {
+     "file": "test/local/actions/SellCreditMarket.t.sol"
+    }
+   ],
+   "description": "<br>\n\n### Impact\n\nThe protocol might receive a lower fee than expected when `sellCreditMarket()` is called to sell credit for a specific cash amount.\n\n### Proof of Concept\n\nThe protocol allows a user to sell their `credit` for `szaUSDC`, which can be used to redeem USDC thereafter.\n- If a specific amount of `credit` is sold for `szaUSDC`, `sellCreditMarket()` will calculate the amount of `szaUSDC` received and `fees` paid to `feeReceipient`.\n- If `credit` is sold for a specific amount of `szaUSDC`, `sellCreditMarket()` will calculate the amount of `credit` sold and `fees` paid to `feeReceipient`.\n\nThe calculation should follow the below rules:\n\n*Note: please see the calculation scenarios in warden's original submission.*\n\nWe can verify the fee samples with the above formulas.\n\n**Example 1**: Bob owned 120 `credit` and sell 120 `credit` to Candy for `szaUSDC`. All results of the calculation are same as Example 1.\n\n**Example 2** : Bob owned 120 `credit` and sell `credit` to Candy for 50 `szaUSDC`. However, the swap fee stated in Example 2 is 0.5, which is different with the result calculated from in the formulas.\n\nThe sold credit and swap fee are calculated in `getCreditAmountIn()`:\n\nAs we can see, the calculation of `creditAmountIn` is same as the calculation of `credit_{sold} (4)`; however, the swap fee is different. This leaves the protocol suffering a loss on swap fees when `sellCreditMarket()` is called to sell credit for a specific cash amount.\n\nCopy the below codes to Se",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/288"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "Risk of overpayment due to race condition between `repay` and `liquidateWithReplacement` transactions",
+   "locations": [
+    {
+     "file": "src/Size.sol",
+     "start_line": 198,
+     "end_line": 201
+    },
+    {
+     "file": "src/Size.sol",
+     "start_line": 229,
+     "end_line": 244
+    },
+    {
+     "file": "src/libraries/actions/Repay.sol"
+    }
+   ],
+   "description": "<br>\n\n### Impact\n\n- **Likelihood**: Medium - Users and liquidation bots are likely to call their respective functions around the same time.\n- **Impact**: High - Users end up repaying more than double their future value.\n\n### Proof of Concept\n\nThe `LiquidateWithReplacement` mechanism in the Size protocol allows a permissioned role (`KEEPER_ROLE`) to perform the liquidation of a debt position by replacing an unhealthy borrower with a healthier one from the order book. Here's how it works:\n\n1. The debt position of the unhealthy borrower is liquidated, and the `futureValue` is paid to the Size contract by the liquidator,while the liquidator gets an equivalent amount plus reward in terms of collateral tokens from the unhealthy borrower.\n2. The borrower of this `debtPosition` is updated to the new healthier borrower.\n3. The debt position retains its same `futureValue` and `ID`.\n4. A portion of the repaid funds is used to fund a new borrower.\n\nBy maintaining the same debt position ID and future value, lenders (all credit holders of this debt position) can still expect repayment on the original due date.\n\nOn the other hand, a user can always `repay` a debt position. To repay, the user specifies the `ID` of the debt position and calls the `repay` function, which repays the loan of the specified debt position.\n\nThe issue arises when a borrower sends a transaction to `repay` their debt position when it becomes liquidatable, but a `liquidateWithReplacement` transaction is executed just b",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/181"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "The collateral remainder cap is incorrectly calculated during liquidation",
+   "locations": [
+    {
+     "file": "t.sol"
+    }
+   ],
+   "description": "When a position is overdue, it can be liquidated even if the owner has a sufficient collateral ratio. Some rewards are sent to the liquidator as an incentive and some fees are assigned to the protocol. However, the calculation of the protocol fee is flawed due to an incorrect collateral remainder cap calculation.\n\nImagine the collateral ratio for liquidation is set at 130%. The collateral equivalent to the debt should be paid to the protocol, and the excess collateral (30%) can be the remainder cap. Currently, the entire 130% is treated as the remainder cap, leading to an unfair situation where a user with a 150% collateral ratio experiences more loss than a user with a 140% CR.\n\nThis discourages users with higher CRs, who generally contribute to the protocol's health. If higher CRs result in greater losses, it disincentivizes users from providing sufficient collateral to the protocol.\n\n### Proof of Concept\n\nImagine Bob and Candy have the same debt position, and these positions are overdue.\n- The collateral ratio for liquidation is 130%.\n- Candy has a 150% collateral ratio, and Bob has a 140% CR.\n\nBoth positions are liquidated by liquidators:\n\n    function executeLiquidate(State storage state, LiquidateParams calldata params)\n        external\n        returns (uint256 liquidatorProfitCollateralToken)\n    {\n        DebtPosition storage debtPosition = state.getDebtPosition(params.debtPositionId);\n        LoanStatus loanStatus = state.getLoanStatus(params.debtPositionId);\n       ",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/70"
+  },
+  {
+   "id": "H-04",
+   "severity": "high",
+   "title": "Users won't liquidate positions because the logic used to calculate the liquidator's profit is incorrect",
+   "locations": [
+    {
+     "file": "t.sol"
+    }
+   ],
+   "description": "Liquidation is crucial, and all liquidatable positions must be liquidated to maintain the protocol's solvency. However, because the liquidator's profit is calculated incorrectly, users are not incentivized to liquidate unhealthy positions. This issue has a significant impact on the protocol.\n\n### Proof of Concept\n\nWhen the collateral ratio of a user falls below the specified threshold, the user's debt positions become liquidatable.\n\nThe liquidation process involves the following steps:\n\n**Step 1:** Calculate the collateral assigned to the debt.\n- For example, if the collateral is 100 ETH and the total debt is 1000 USDC, and the liquidated position's debt is 200 USDC, then 20 ETH is assigned to this debt.\n\n**Step 2:** Convert debt tokens to collateral tokens.\n- For instance, if 1 ETH equals 1000 USDC and the liquidated position's debt is 200 USDC, then this value converts to 0.2 ETH.\n\n**Step 3:** Calculate the liquidator's profit if the assigned collateral to this position is larger than the debt value.\n- It’s crucial to note that `assignedCollateral` and `debtInCollateralToken` values are denominated in ETH's decimal (18), whereas `debtPosition.futureValue` is denominated in USDC's decimal (6).\n- As a result, the second value becomes extremely small, which fails to fully incentivize liquidators. This discrepancy is because the calculated profit is equal to the exact profit divided by `1e12`.\n\nAs you can see in the log below, the profit is calculated to be extremely small:\n\nPl",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/21"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Multicall does not work as intended",
+   "locations": [
+    {
+     "file": "src/libraries/Multicall.sol",
+     "start_line": 29,
+     "end_line": 29
+    },
+    {
+     "file": "src/libraries/Multicall.sol",
+     "start_line": 37,
+     "end_line": 37
+    },
+    {
+     "file": "src/Size.sol",
+     "start_line": 142,
+     "end_line": 142
+    },
+    {
+     "file": "src/libraries/actions/Repay.sol",
+     "start_line": 49,
+     "end_line": 49
+    },
+    {
+     "file": "src/libraries/DepositTokenLibrary.sol",
+     "start_line": 49,
+     "end_line": 49
+    },
+    {
+     "file": "src/libraries/actions/Deposit.sol",
+     "start_line": 80,
+     "end_line": 80
+    },
+    {
+     "file": "src/libraries/CapsLibrary.sol",
+     "start_line": 19,
+     "end_line": 19
+    },
+    {
+     "file": "src/libraries/Multicall.sol",
+     "start_line": 26,
+     "end_line": 26
+    }
+   ],
+   "description": "<br>\n\n### Impact\n\nThe `multicall(bytes[] calldata _data)` function in the Size.sol contract does not work as intended. The intention of the `multicall(bytes[] calldata _data)` function is to allow users to access multiple functionalities of the Size protocol, such as a (deposit and repay) pair, by a single transaction to Size.sol:\n\nThe multicall function allows batch processing of multiple interactions with the protocol in a single transaction. This also allows users to take actions that would otherwise be denied due to deposit limits. One of these actions is a (deposit and repay) pair.\n\nLet's say a credit-debt pair exists. Assume that the tenor of the debt is 1 year and the future value is `100ke6` USDC. Let's say the borrower decides to repay the loan just 1 day before the maturity ends. During this 1 year, the total supply of `borrowAToken` had increased so much that the total supply of `borrowAToken` was just `10e6` USDC worth below the cap (that is, just below the cap) at the time when the borrower decided to repay the loan.\n\nTo repay a loan, Size requires the user to have sufficient `borrowAToken`:\n\nThe user achieves this by first depositing the required amount of underlying borrow tokens (here, USDC) and then calling the `repay(RepayParams calldata params)` function:\n\nNow, in our case, when the borrower decides to deposit `100ke6` USDC (at max if it would have some existing `borrowAToken`), he would not be able to do so (as the cap would be hit by depositing just `10e6",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/238"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Users can not to buy/sell minimum credit allowed due to exactAmountIn condition",
+   "locations": [
+    {
+     "file": "src/libraries/actions/BuyCreditMarket.sol",
+     "start_line": 91,
+     "end_line": 91
+    },
+    {
+     "file": "src/libraries/actions/SellCreditMarket.sol",
+     "start_line": 93,
+     "end_line": 93
+    }
+   ],
+   "description": "<br>\n\n### Impact\n\nThe minimum credit user can buy or sell can be gotten from `state.riskConfig.minimumCreditBorrowAToken` which was set as `5e6`. However, in `buyCreditMarket` and `sellCreditMarket` user can not buy or sell minimun credit allowed or small amount above it due to the `exactAmountIn` condition he chose.\n\n**In `buyCreditMarket`:** when user set `params.exactAmountIn = true`, The `params.amount` value will be cash he want to use to buy credit. Since the `params.amount` value is cash it can be set less than `state.riskConfig.minimumCreditBorrowAToken` (5e6) as long as when the value get converted to credit it will reach the `state.riskConfig.minimumCreditBorrowAToken` value. But, unfortunately, in `validateBuyCreditMarket()` whenever `params.amount` is less than `state.riskConfig.minimumCreditBorrowAToken` the transaction will revert due to below code present in the function.\n\nFor example, the cash user can use to buy minimum credit allowed (`5e6`) can be calculated as in the code below, And the value should be less than the minimum credit allowed (`5e6`).\n\n**In `sellCreditMarket`:** when user set `params.exactAmountIn = false`, The `params.amount` will be the exact cash he want to receive. But he will also not be able to set the `params.amount` value to be less than `state.riskConfig.minimumCreditBorrowAToken` value due to the below code present in `validateSellCreditMarket()`.\n\n    if (params.amount < state.riskConfig.minimumCreditBorrowAToken) {\n        revert E",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/224"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "Size uses wrong source to query available liquidity on Aave, resulting in borrow and lend operations being bricked upon mainnet deployment",
+   "locations": [
+    {
+     "file": "src/Size.sol",
+     "start_line": 178,
+     "end_line": 185
+    },
+    {
+     "file": "src/Size.sol",
+     "start_line": 188,
+     "end_line": 194
+    },
+    {
+     "file": "src/libraries/CapsLibrary.sol",
+     "start_line": 67,
+     "end_line": 71
+    },
+    {
+     "file": "test/mocks/PoolMock.sol",
+     "start_line": 67,
+     "end_line": 78
+    }
+   ],
+   "description": "Size queries the `underlyingBorrowToken` balance of the `variablePool` during borrowing and lending actions in order to check available liquidity. If there is not enough available liquidity for the new borrower to withdraw the borrowed assets, the function call will revert:\n\nSize::buyCreditMarket\n\nSize::sellCreditMarket\n\nCapsLibrary::validateVariablePoolHasEnoughLiquidity\n\nHowever, Aave actual holds all liquidity in the `AToken` contracts, not the `Pool` contracts. Therefore, the liquidity check above will always fail when the `variablePool` references a live instance of an actual Aave Pool. This is due to the fact that the `variablePool` balance will be 0 (does not hold any liquidity), causing borrowing and lending actions to revert on line 70 in `CapsLibrary.sol`.\n\nThe below code snippets are taken from out of scope contracts, but are shown to further explain why the test suite did not detect this vulnerability:\n\nSupplyLogic::executeSupply\n\nAs shown above, the actual implementation of the Aave pool will transfer supplied assets to the `aTokenAddress` on supplies. The Aave pool implementation will then transfer the assets from the AToken to the recipient during withdraws, since the liquidity is stored in the AToken contract:\n\nSupplyLogic::executeWithdraw\n\nAToken::burn\n\nHowever, Size uses a `PoolMock` contract for their test suite, which implements logic that differs from actual Aave Pool contracts:\n\nPoolMock.sol#L67-L78\n\nAs shown above, the `PoolMock` contract transfers all ",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/218"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "Inadequate checks to confirm the correct status of the sequence/`sequencerUptimeFeed` in `PriceFeed.getPrice()` contract",
+   "locations": [
+    {
+     "file": "src/oracle/PriceFeed.sol",
+     "start_line": 63,
+     "end_line": 63
+    },
+    {
+     "file": "src/oracle/PriceFeed.sol",
+     "start_line": 68,
+     "end_line": 68
+    }
+   ],
+   "description": "The `PriceFeed` contract has `sequencerUptimeFeed` checks in place to assert if the sequencer on an L2 is running but these checks are not implemented correctly. The chainlink docs say that `sequencerUptimeFeed` can return a 0 value for `startedAt` if it is called during an \"invalid round\".\n\n> **startedAt:** This timestamp indicates when the sequencer changed status. This timestamp returns 0 if a round is invalid. When the sequencer comes back up after an outage, wait for the `GRACE_PERIOD_TIME` to pass before accepting answers from the data feed. Subtract startedAt from block.timestamp and revert the request if the result is less than the `GRACE_PERIOD_TIME`.\n> \n> If the sequencer is up and the `GRACE_PERIOD_TIME` has passed, the function retrieves the latest answer from the data feed using the `dataFeed` object.\n\nPlease note that an **\"invalid round\"** is described to mean there was a problem updating the sequencer's status, possibly due to network issues or problems with data from oracles, and is shown by a `startedAt` time of 0 and `answer` is 0. Further explanation can be seen as given by an official chainlink engineer as seen here in the chainlink public discord\n\n*Note: to view the provided image, please see the original submission here.*\n\nThis makes the implemented check below in the PriceFeed.getPrice() to be useless if its called in an invalid round.\n\nAs `startedAt` will be 0, the arithmetic operation `block.timestamp - startedAt` will result in a value greater than ",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/209"
+  },
+  {
+   "id": "M-05",
+   "severity": "medium",
+   "title": "Users may incur an unexpected fragmentation fee in the `compensate()`  call",
+   "locations": [
+    {
+     "file": "src/libraries/actions/Compensate.sol",
+     "start_line": 116,
+     "end_line": 116
+    },
+    {
+     "file": "src/libraries/actions/Compensate.sol",
+     "start_line": 136,
+     "end_line": 136
+    },
+    {
+     "file": "src/libraries/actions/Compensate.sol",
+     "start_line": 146,
+     "end_line": 155
+    }
+   ],
+   "description": "<br><br>\n\n### Impact\n\nThe `CompensateParams` struct lacks a field indicating the minimum amount the user is willing to compensate in the `compensate()` call. Consequently, users might pay an unexpected fragmentation fee during the `compensate()` call.\n\nIn scenarios where a borrower has a credit position that can be used to compensate the debt (`creditPositionToCompensateId`), they could search the market for a credit position (`creditPositionWithDebtToRepayId`) that relates to the debt and has the same credit amount as `creditPositionToCompensateId`. This way, in the `compensate()` call, the borrower would not fragment the `creditPositionToCompensateId` and avoid paying the fragmentation fee.\n\nHowever, unexpectedly to the borrower, they might still pay the fragmentation fee if the `compensate()` transaction is executed after a `buyCreditMarket()` or `sellCreditMarket()` transaction that decreases the credit in `creditPositionWithDebtToRepayId`.\n\nIn this case, the `amountToCompensate` will be less than the credit in `creditPositionToCompensateId`, and the user will have to pay an unforeseen fragmentation fee.\n\nThis situation can occur in normal user flows. Moreover, a malicious user could exploit this vulnerability and front-running a borrower's `compensate()` transaction to cause the borrower to pay an unforeseen fragmentation fee.\n\n### Proof of Concept\n\nRun the above code with command `forge test --mc PoC -vv`, the result is as follows:\n\nAs show by the PoC, by the time the `",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/197"
+  },
+  {
+   "id": "M-06",
+   "severity": "medium",
+   "title": "Neither `sellCreditMarket()` nor `compensate()` checks whether the credit position to be sold is allowed for sale",
+   "locations": [
+    {
+     "file": "src/libraries/actions/SellCreditMarket.sol",
+     "start_line": 51,
+     "end_line": 122
+    },
+    {
+     "file": "src/libraries/actions/Compensate.sol",
+     "start_line": 42,
+     "end_line": 101
+    },
+    {
+     "file": "test/local/actions/SellCreditMarket.t.sol"
+    }
+   ],
+   "description": "<br>\n\n### Impact\n\nA credit buyer could be forced to buy a `not for sale` credit position with no way to sell it passively, potentially suffering a loss due to missing an arbitrage opportunity.\n\n### Proof of Concept\n\nAny user is allowed to lend or borrow `szaUSDC` through `Size` protocol.\n\n- A borrower can create a limit borrowing order by calling `sellCreditLimit()`, anyone can lend their `szaUSDC` to this borrower by calling `buyCreditMarket()`.\n- A lender can create a limit lending order by calling `buyCreditLimit()`, anyone can borrow `szaUSDC` from this lender by calling `sellCreditMarket()`.\n- A existing credit position can be sold by its owner by `sellCreditMarket()` by default.\n- A existing credit position by default could be bought by another borrower as long as the owner of credit position has created a limit borrowing order.\n\nA lender can set their `allCreditPositionsForSaleDisabled` to `true`, which prevents any of their credit positions from being sold. Alternatively, a specific credit position can be marked as `not for sale`, making it impossible to sell and for anyone to buy it.\n\nWhile no one can buy a `not for sale` credit position, their owner can force to sell it or use it compensate their debt. Once sold, no one can buy it again due to its `not for sale` status, resulting the new owner potentially suffering a loss.\n\nCopy below codes to SellCreditMarketTest.t.sol and run `forge test --match-test test_SellCreditMarket_sellNotForSaleCreditPosition`:\n\nAs we can ",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/184"
+  },
+  {
+   "id": "M-07",
+   "severity": "medium",
+   "title": "Credit can be sold forcibly as `forSale` setting can be ignored via Compensate",
+   "locations": [
+    {
+     "file": "src/libraries/AccountingLibrary.sol",
+     "start_line": 62,
+     "end_line": 82
+    },
+    {
+     "file": "src/libraries/actions/Compensate.sol",
+     "start_line": 118,
+     "end_line": 145
+    },
+    {
+     "file": "src/libraries/actions/BuyCreditMarket.sol",
+     "start_line": 79,
+     "end_line": 83
+    },
+    {
+     "file": "src/libraries/actions/Compensate.sol",
+     "start_line": 139,
+     "end_line": 139
+    }
+   ],
+   "description": "Any credit position can be forcibly sold with the help of its borrower. This will be executed only when have expected profit; for example, when lender's curve is not null and is above the market it is profitable to buy credit from them (lend to them at above market rates), but they might block it with the lack of free collateral and the `forSale = false` flag, which can be overridden by the corresponding borrower of this credit position. The impact of this forced sale is proportional to interest rate volatility and can be substantial. There are no additional prerequisites for the setup.\n\n### Proof of Concept\n\n`createDebtAndCreditPositions` creates credit positions with `forSale == true`:\n\nAccountingLibrary.sol#L62-L82\n\nThis can be done on demand for any credit position by the borrower of the corresponding debt position, by running Compensate with `params.creditPositionToCompensateId == RESERVED_ID`, which will create new position with `forSale == true` and substitute the existing lender position with it:\n\nCompensate.sol#L118-L145\n\nThen, it can be then bought with `BuyCreditMarket`:\n\nBuyCreditMarket.sol#L79-L8\n\n### Recommended Mitigation Steps\n\nConsider passing the flag to `createDebtAndCreditPositions()` indicating `forSale` flag to be set, which be passed from the existing credit in Compensate.sol#L139, so it won't be changed.\n\n**aviggiano (Size) confirmed and commented:**\n > Fixed in https://github.com/SizeCredit/size-solidity/pull/130.\n\n**hansfriese (judge) decreased sever",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/179"
+  },
+  {
+   "id": "M-08",
+   "severity": "medium",
+   "title": "Sandwich attack on loan fulfillment will temporarily prevent users from accessing their borrowed funds",
+   "locations": [
+    {
+     "file": "src/Size.sol",
+     "start_line": 194,
+     "end_line": 194
+    },
+    {
+     "file": "src/libraries/actions/SellCreditMarket.sol",
+     "start_line": 202,
+     "end_line": 202
+    },
+    {
+     "file": "src/libraries/CapsLibrary.sol",
+     "start_line": 67,
+     "end_line": 67
+    }
+   ],
+   "description": "The protocol does not remove borrowed token liquidity from the aave pool once a loan is initiated. It only checks if there is enough available liquidity via the `validateVariablePoolHasEnoughLiquidity()` function. A user is expected to withdraw their funds after the loan is created. This means that a malicious user can sandwich loans that exceed the available liquidity in aave by depositing liquidity in a frontrun transaction and removing it in a backrun transaction. This way a user that takes out a loan will not be able to remove their funds until there is enough available liquidity in the pool.\n\nAlso note that liquidity may become unavailable via other factors, like external users removing liquidity from aave.\n\n### Proof of Concept\n\nThe `sellCreditMarket()` function does not remove liquidity from aave, but only checks if there is enough liquidity available via a call to `validateVariablePoolHasEnoughLiquidity()`.\n\nAlso, the `executeSellCreditMarket()` function transfers the size protocol accounting `borrowAToken` to the borrower, instead of the underlying token itself, leaving the user to withdraw their borrowed funds in a separate transaction.\n\nThe `validateVariablePoolHasEnoughLiquidity()` function only checks the balance of the variable pool, and does not remove liquidity:\n\n### Recommended Mitigation Steps\n\nRemove the liquidity from the pool when the loan is created and still let the user pull their funds in a separate transaction to remain compliant with pull over push ",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/152"
+  },
+  {
+   "id": "M-09",
+   "severity": "medium",
+   "title": "Borrower is not able to compensate his lenders if he is underwater",
+   "locations": [
+    {
+     "file": "src/Size.sol",
+     "start_line": 247,
+     "end_line": 247
+    },
+    {
+     "file": "src/Size.sol",
+     "start_line": 188,
+     "end_line": 188
+    },
+    {
+     "file": "src/Size.sol",
+     "start_line": 172,
+     "end_line": 172
+    },
+    {
+     "file": "src/Size.sol",
+     "start_line": 198,
+     "end_line": 198
+    },
+    {
+     "file": "src/Size.sol",
+     "start_line": 247,
+     "end_line": 251
+    },
+    {
+     "file": "src/libraries/RiskLibrary.sol",
+     "start_line": 117,
+     "end_line": 133
+    }
+   ],
+   "description": "A borrower of a loan could have other credit positions with borrowers that have healthy CRs which he could use to compensate his lenders to avoid liquidations and improve his CR. However, he is not able to do this via `compensate()` and he is forced to sell his credit positions via `sellCreditMarket()` or `sellCreditLimit()`. The complications of this are described in the example below.\n\n### Proof of Concept\n\nBefore we start just to have context, `repay()` repays the whole debt amount of the loan in full and can be called even when the borrower is underwater or past due date.\n\n`compensate()` is used to either split a loan in smaller parts in order to be more easily repaid with `repay()` or to repay certain lenders and reduce the debt of the loan by the borrower giving specific lenders some of his own healthy credit positions that he owns.\n\nHere is an example of the issue:\nBob has collateral X in place and has 10 different debt positions (he borrowed).\nWith the newly acquired borrow tokens he buys 10 different credit positions.\n\nSome time passes and his collateral value drops significantly (volatile market), his CR is below the healthy threshold. At the moment Bob does not have any more borrow tokens available but he has 10 healthy credit positions that he can use to improve his CR by compensating some of his lenders.\n\nHere comes the important part: He can successfully compensate 1 of his lenders if at the end of the `compensate()` tx his CR becomes healthy. The problem appear",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/107"
+  },
+  {
+   "id": "M-10",
+   "severity": "medium",
+   "title": "`withdraw()` users may can't withdraw `underlyingBorrowToken` properly",
+   "locations": [],
+   "description": "We can withdraw `underlyingCollateralToken` and `underlyingBorrowToken` by `withdraw()`:\n\nFrom the code above we know that whether we take `underlyingCollateralToken` or `underlyingBorrowToken`\nwill check `validateUserIsNotBelowOpeningLimitBorrowCR()` `==>` `collateralRatio() > openingLimitBorrowCR`.\n\nThis makes sense for taking `underlyingCollateralToken`, but not for taking `underlyingBorrowToken`.\n\n1. Taking the `underlyingBorrowToken` does not affect the `collateralRatio`.\n2. The user has already borrowed the funds (with interest accrued and collateralized), it is the user's asset, and should be able to be withdrawn at will, even if it may be liquidated.\n3. `openingLimitBorrowCR` is still far from being liquidated, and should not restrict the user from withdrawing the borrowed token.\n\n### Impact\n\nIf the token is already borrowed, just stored in `Size` and not yet taken, but due to a slight price fluctuation, `validateUserIsNotBelowOpeningLimitBorrowCR()` fails but is still far from being liquidated, the user may not be able to take the borrowed token, resulting in the possibility that the user may not be able to withdraw the borrowed funds.\n\n### Recommended Mitigation\n\n### Assessed type\n\nContext\n\n**aviggiano (Size) confirmed and commented:**\n > This is a valid bug and the report is good.\n> \n> Fixed in https://github.com/SizeCredit/size-solidity/pull/124.\n\n**samuraii77 (warden) commented:**\n > Hi, this issue should be of high severity. The likelihood is very high, imagine ",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/88"
+  },
+  {
+   "id": "M-11",
+   "severity": "medium",
+   "title": "`LiquidateWithReplacement` does not charge swap fees on the borrower",
+   "locations": [],
+   "description": "When a user places a credit sell limit order, it may be either:\n1. Bought by other users.\n2. Bought by the `LiquidateWithReplacement` action.\n\nHowever, for case number 2, it does not charge a swap fee for the borrower, which contradicts to the swap fee definition.\n\n### Bug Description\n\nLet's first see how `LiquidateWithReplacement` works. There are two steps:\n\n1. Liquidation: Liquidator sends the amount of debt `debt.futureValue` to the protocol, and receive collateral tokens as liquidation reward.\n2. Buy credit: Use the original lender's `debt.futureValue` as credit to buy credit from the borrower. This way the original lender can still get the same amount of credit at the same `dueDate`. The liquidator can then take away the difference between `debt.futureValue` and the amount sent to the borrower.\n\nNote that step 2 is the same as buying credit using the `BuyCreditMarket` function.\n\nHowever, according to the docs, all cash and credit swaps should charge swap fees on the borrower. The issue here is the swap in `LiquidateWithReplacement` does not charge swap fees.\n\n> Protocol fee; charged to the recipient of USDC on `cash->credit` and `credit->cash` swaps. Prorated based on credit tenor (the fee is annualized).\n\n### Proof of Concept\n\nSay two users setup the same sell limit order.\n\nThe first user's order was bought by a user via `BuyCreditMarket`, and the second user's order was bought by `LiquidateWithReplacement`. However, the swap fee is only charged to the first user. This",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/53"
+  },
+  {
+   "id": "M-12",
+   "severity": "medium",
+   "title": "`executeBuyCreditMarket` returns the wrong amount of cash and overestimates the amount that needs to be checked in the variable pool",
+   "locations": [
+    {
+     "file": "src/libraries/actions/BuyCreditMarket.sol",
+     "start_line": 195,
+     "end_line": 195
+    },
+    {
+     "file": "src/Size.sol",
+     "start_line": 178,
+     "end_line": 185
+    },
+    {
+     "file": "src/libraries/CapsLibrary.sol",
+     "start_line": 67,
+     "end_line": 72
+    }
+   ],
+   "description": "When `executeBuyCreditMarket` is called and returns the cash amount, it will return the cash amount without deducting the fee. This results in overestimating the value that needs to be validated by `validateVariablePoolHasEnoughLiquidity`.\n\n### Proof of Concept\n\nWhen `executeBuyCreditMarket` is called, it will transfer `cashAmountIn - fees` to the borrower. This means the amount that needs to be available for withdrawal in the variable pool is `cashAmountIn - fees`.\n\nHowever, `executeBuyCreditMarket` will return `cashAmountIn`, and provide it to `validateVariablePoolHasEnoughLiquidity` and check if the variable pool have `cashAmountIn` amount of token.\n\nThis will overestimate the amount of liquidity that needs to be available in the variable pool and could cause the call to unnecessarily revert.\n\n### Recommended Mitigation Steps\n\nUpdate the returned `cashAmountIn` to `cashAmountIn - fees` at the end of `executeBuyCreditMarket`.\n\n### Assessed type\n\nInvalid Validation\n\n**aviggiano (Size) confirmed and commented:**\n > Fixed in https://github.com/SizeCredit/size-solidity/pull/133.\n>\n > This is arguably a `Low`-severity issue since the likelihood is Low\n> \n> - Aave being illiquid.\n> - Order reverting by a fee amount, which is of the order of a percentage point on the dollar.\n> \n> Impact is Low (order reverting), but maybe a smaller order could succeed.\n\n**hansfriese (judge) commented:**\n > After consideration, keeping it as a valid Medium to remain consistent with #152.\n\n*Note: Fo",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/15"
+  },
+  {
+   "id": "M-13",
+   "severity": "medium",
+   "title": "Fragmentation fee is not taken if user compensates with newly created position",
+   "locations": [
+    {
+     "file": "src/libraries/actions/Compensate.sol",
+     "start_line": 119,
+     "end_line": 125
+    },
+    {
+     "file": "src/libraries/actions/Compensate.sol",
+     "start_line": 136,
+     "end_line": 136
+    }
+   ],
+   "description": "<br>\n\n### Impact\n\nUser can split his debt credit using the `compensate` function without paying the fragmentation fee.\n\n### Proof of Concept\n\nThe fragmentation fee normally applies when the initial credit amount is split, creating a new credit position with the fractionalized amount. However, under specific conditions when the `compensate` function is invoked, this fee is not charged.\n\nConsider the following scenario, the user compensates half of his debt (`amountToCompensate = creditPositionWithDebtToRepay.credit / 2`) with a new credit position (`params.creditPositionToCompensateId == RESERVED_ID`) to the lender:\n\nIn the above code snippet, a new credit position is created with `credit = futureValue = amountToCompensate`. This results in `creditPositionToCompensate.credit` always equating to `amountToCompensate`, leading `exiterCreditRemaining` to consistently be zero:\n\nAs a result, despite splitting `creditPositionWithDebtToRepay.credit` in half and creating a new credit position, the fragmentation fee is not deducted as expected.\n\n### Recommended Mitigation Steps\n\n**aviggiano (Size) confirmed and commented:**\n > This report correctly identifies the root cause and correctly provides a mitigation. This could be the primary issue.\n> \n> Fixed in https://github.com/SizeCredit/size-solidity/pull/120.\n\n***",
+   "url": "https://github.com/code-423n4/2024-06-size-findings/issues/10"
+  }
+ ],
+ "notes": ""
+}

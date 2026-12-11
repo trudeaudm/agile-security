@@ -1,0 +1,382 @@
+{
+ "id": "c4-2024-02-ai-arena",
+ "source": "https://github.com/code-423n4/2024-02-ai-arena@b05b54a9eb5b0964bde9825f75305caa2d943155",
+ "scope": [
+  "src/AiArenaHelper.sol",
+  "src/FighterFarm.sol",
+  "src/GameItems.sol",
+  "src/MergingPool.sol",
+  "src/Neuron.sol",
+  "src/RankedBattle.sol",
+  "src/StakeAtRisk.sol",
+  "src/VoltageManager.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-02-ai-arena-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "A locked fighter can be transferred; leads to game server unable to commit transactions, and unstoppable fighters",
+   "locations": [
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 338,
+     "end_line": 348
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 355,
+     "end_line": 365
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 539,
+     "end_line": 545
+    },
+    {
+     "file": "src/RankedBattle.sol",
+     "start_line": 467,
+     "end_line": 467
+    },
+    {
+     "file": "src/RankedBattle.sol",
+     "start_line": 113,
+     "end_line": 113
+    },
+    {
+     "file": "src/RankedBattle.sol",
+     "start_line": 486,
+     "end_line": 486
+    },
+    {
+     "file": "src/StakeAtRisk.sol",
+     "start_line": 48,
+     "end_line": 49
+    },
+    {
+     "file": "src/StakeAtRisk.sol",
+     "start_line": 104,
+     "end_line": 104
+    }
+   ],
+   "description": "`FighterFarm` contract implements restrictions on the transferability of fighters in functions transferFrom() and safeTransferFrom(), via the call to function \\_ableToTransfer(). Unfortunately this approach doesn't cover all possible ways to transfer a fighter:  The `FighterFarm` contract inherits from OpenZeppelin's `ERC721` contract, which includes the public function safeTransferFrom(..., data), i.e. the same as `safeTransferFrom()` but with the additional `data` parameter. This inherited function becomes available in the `GameItems` contract, and calling it allows us to circumvent the transferability restriction. As a result, a player will be able to transfer any of their fighters, irrespective of whether they are locked or not. Violation of such a basic system invariant leads to various kinds of impacts, including:\n\n*   The game server won't be able to commit some transactions;\n*   The transferred fighter becomes unstoppable (a transaction in which it loses can't be committed);\n*   The transferred fighter may be used as a \"poison pill\" to spoil another player, and prevent it from leaving the losing zone (a transaction in which it wins can't be committed).\n\nBoth of the last two impacts include the inability of the game server to commit certain transactions, so we illustrate both of the last two with PoCs, thus illustrating the first one as well.\n\n### Impact 1: A fighter becomes unstoppable, game server unable to commit\n\nIf a fighter wins a battle, points are added to accu",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/1709"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "Non-transferable `GameItems` can be transferred with `GameItems::safeBatchTransferFrom(...)`",
+   "locations": [
+    {
+     "file": "test/GameItems.t.sol"
+    }
+   ],
+   "description": "The `GamesItems` contract fails to appropriately override and include essential checks within the `safeBatchTransferFrom` function, enabling the transfer of non-transferrable Game Items.\n\n### Impact\n\nWhile the `GamesItems` contract allows for the designation of Game Items as either transferrable or non-transferrable through different states and overrides the `ERC1155::safeTransferFrom(...)` function accordingly, it neglects to override the `ERC1155::safeBatchTransferFrom(...)` function. This oversight permits users to transfer Game Items that were intended to be non-transferrable.\n\n### Proof of Concept\n\n**Here is a test for PoC:**\n\n> NOTE: Include the below given test in `GameItems.t.sol`.\n\n*Output:*\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nIt is recommended to override the `safeBatchTransferFrom(...)` function and include the necessary checks to prevent the transfer of non-transferrable Game Items.\n\nOr, consider overriding the `_safeBatchTransferFrom(...)` function as follows:\n\n**brandinho (AI Arena) confirmed**\n\n**hickuphh3 (judge) increased severity to High**\n\n**AI Arena mitigated:**\n> Fixed Non-transferable `GameItems` being transferred with `GameItems::safeBatchTransferFrom`.<br>\n> https://github.com/ArenaX-Labs/2024-02-ai-arena-mitigation/pull/4\n\n**Status:** Mitigation confirmed. Full details in reports from niser93, d3e4, and fnanni.\n\n***",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/575"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "Players have complete freedom to customize the fighter NFT when calling `redeemMintPass` and can redeem fighters of types Dendroid and with rare attributes",
+   "locations": [
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 233,
+     "end_line": 262
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 237,
+     "end_line": 237
+    },
+    {
+     "file": "src/AiArenaHelper.sol",
+     "start_line": 83,
+     "end_line": 121
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 233,
+     "end_line": 233
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 235,
+     "end_line": 235
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 257,
+     "end_line": 257
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 509,
+     "end_line": 509
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 510,
+     "end_line": 510
+    }
+   ],
+   "description": "The function redeemMintPass allows burning multiple mint passes in exchange for fighters' NFTs. It is mentioned by the sponsor that the player should not have a choice of customizing the fighters' properties and their type. However, nothing prevents a player from:\n\n1.  Providing `uint8[] fighterTypes` of values `1` to mint fighters of types *Dendroid*.\n2.  Checking previous transactions in which the `dna` provided led to minting fighters with rare physical attributes, copying those Dnas and passing them to the redeemMinPass to mint fighters with low rarity attributes. That is because creating physical attributes is deterministic, so providing the same inputs leads to generating a fighter with the same attributes.\n\n### Impact\n\nThis issue has two major impacts:\n\n*   Players with valid mint passes can mint fighters of type Dendroid easily.\n*   Players with valid mint passes can mint easily fighters with low rarity attributes which breaks the pseudo-randomness attributes generation aspect\n\n### Proof of Concept\n\nFor someone having valid mint passes, he calls the function redeemMintPass providing `fighterTypes` array of values *1*. For each mint pass, the inner function \\_createNewFighter will be called passing the value *1* as `fighterType` argument which corresponds to *Dendroid*, a new fighter of type dendroid will be minted for the caller.\n\nThe player can also inspect previous transactions that minted a fighter with rare attributes, copy the provided `mintPassDnas` and provide ",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/366"
+  },
+  {
+   "id": "H-04",
+   "severity": "high",
+   "title": "Since you can reroll with a different fighterType than the NFT you own, you can reroll bypassing maxRerollsAllowed and reroll attributes based on a different fighterType",
+   "locations": [
+    {
+     "file": "t.sol"
+    }
+   ],
+   "description": "Can reroll attributes based on a different fighterType, and can bypass maxRerollsAllowed.\n\n### Proof of Concept\n\n`maxRerollsAllowed` can be set differently depending on the `fighterType`. Precisely, it increases as the generation of fighterType increases.\n\nThe `reRoll` function does not verify if the `fighterType` given as a parameter is actually the `fighterType` of the given tokenId. Therefore, it can use either 0 or 1 regardless of the actual type of the NFT.\n\nThis allows bypassing `maxRerollsAllowed` for additional reRoll, and to call `_createFighterBase` and `createPhysicalAttributes` based on a different `fighterType` than the actual NFT's `fighterType`, resulting in attributes calculated based on different criteria.\n\nPoC:\n\n1.  First, there is a bug that there is no way to set `numElements`, so add a numElements setter to FighterFarm. This bug has been submitted as a separate report.\n\n    \n\n2.  Add a test to the FighterFarm.t.sol file and run it. The generation of Dendroid has increased, and `maxRerollsAllowed` has increased. The user who owns the Champion NFT bypassed `maxRerollsAllowed` by putting the `fighterType` of Dendroid as a parameter in the `reRoll` function.\n\n    \n\n### Recommended Mitigation Steps\n\nCheck `fighterType` at reRoll function.\n\n**raymondfam (lookout) commented:**\n > This report covers three consequences from the same root cause of fighter type validation: 1. more re-rolls, 2. rarer attribute switch, 3. generation attribute switch, with coded POC.\n\n",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/306"
+  },
+  {
+   "id": "H-05",
+   "severity": "high",
+   "title": "Malicious user can stake an amount which causes zero curStakeAtRisk on a loss but equal rewardPoints to a fair user on a win",
+   "locations": [
+    {
+     "file": "src/RankedBattle.sol",
+     "start_line": 530,
+     "end_line": 532
+    },
+    {
+     "file": "src/RankedBattle.sol",
+     "start_line": 439,
+     "end_line": 439
+    }
+   ],
+   "description": "The \\_getStakingFactor() function rounds-up the `stakingFactor_` to one if its zero. Additionally, the \\_addResultPoints() function rounds-down the `curStakeAtRisk`.<br>\nWhenever a player loses and has no accumulated reward points, 0.1% of his staked amount is considered \"at risk\" and transferred to the `_stakeAtRiskAddress`. However due to the above calculation styles, he can stake just `1 wei` of NRN to have zero `curStakeAtRisk` in case of a loss and in case of a win, still gain the same amount of reward points as a player staking `4e18-1` wei of NRN. <br>\n\nLet's look at three cases of a player with ELO as 1500:\n\n| Case |      Staked NRN      | stakingFactor calculated by the protocol | Reward Points accumulated in case of a WIN | NRNs lost (stake at risk) in case of a LOSS |\n| :--: | :------------------: | :--------------------------------------: | :----------------------------------------: | :-----------------------------------------: |\n|   1  |           4          |                     2                    |                    1500                    |                    0.004                    |\n|   2  | 3.999999999999999999 |                     1                    |                     750                    |             0.003999999999999999            |\n|   3  | 0.000000000000000001 |                     1                    |                     750                    |                      0                      |\n\nAs can be seen in Case2 vs Case3, a player st",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/116"
+  },
+  {
+   "id": "H-06",
+   "severity": "high",
+   "title": "`FighterFarm::reRoll` won't work for nft id greater than 255 due to input limited to uint8",
+   "locations": [
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 370,
+     "end_line": 391
+    }
+   ],
+   "description": "`FighterFarm::reRoll` uses uint8 for nft id as input, which will stop people calling this function who owns id greater than 255. It will lead to not being able to use the reRoll to get random traits, which could have been better for there game performance.\n\n### Proof of Concept\n\nAffect code can be seen here.\n\nAdding code snippet below as well, for better clarity:\n\nIf you notice the highlighted line (first line of function), it takes `uint8` as input for `tokenId` parameter. Which will restrict users to call this function when they own nft id greater than 255.\n\nValue will go out of bounds when user will input 256 or more.\n\n### Recommended Mitigation Steps\n\nUse uint256 for nft id input to fix the issue.\n\n**raymondfam (lookout) commented:**\n > Unsigned integer type limitation indeed.\n\n**brandinho (AI Arena) confirmed**\n\n**AI Arena mitigated:**\n> Fixed reRoll for fighters with tokenIds greater than 255.<br>\n> https://github.com/ArenaX-Labs/2024-02-ai-arena-mitigation/pull/1\n\n**Status:** Mitigation confirmed. Full details in reports from niser93, d3e4, and fnanni.\n\n***",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/68"
+  },
+  {
+   "id": "H-07",
+   "severity": "high",
+   "title": "Fighters cannot be minted after the initial generation due to uninitialized `numElements` mapping",
+   "locations": [
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 84,
+     "end_line": 85
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 100,
+     "end_line": 111
+    },
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 458,
+     "end_line": 474
+    }
+   ],
+   "description": "In `FighterFarm.sol` there is a mapping `numElements` which stores the number of possible types of elements a fighter can have in a generation:\n\nFighterFarm.sol#L84-L85\n\nBut the problem here is that only the initial generation, Generation 0, is initialized to 3, in the `numElements` mapping during the constructor of `FighterFarm.sol`.\n\nFighterFarm.sol#L100-L111\n\nIt is therefore not possible to write to the `numElements` mapping for any other generations. As they are uninitialized, `numElements[i] = 0` when `i != 0`\n\nMoreover, this `numElements` mapping is read from when creating a fighter.\n\nFighterFarm.sol#L458-L474\n\nTherefore if the protocol updates to a new generation of fighters, it will not be able to create anymore new fighters as `numElements[generation[fighterType]]` will be uninitialized and therefore equal 0. This will cause the transaction to always revert as any modulo by 0 will cause a panic according to Solidity Docs\n\n> Modulo with zero causes a Panic error. This check can not be disabled through unchecked { ... }.\n\n### Recommended Mitigation Steps\n\nAllow the admin to update the `numElements` mapping when a new generation is created.\n\n**raymondfam (lookout) commented:**\n > Missing `numElements[generation[fighterType]]` setter.\n\n**brandinho (AI Arena) confirmed**\n\n**AI Arena mitigated:**\n> https://github.com/ArenaX-Labs/2024-02-ai-arena-mitigation/pull/7\n\n**Status:** Mitigation confirmed. Full details in reports from niser93, d3e4, and fnanni.\n\n***",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/45"
+  },
+  {
+   "id": "H-08",
+   "severity": "high",
+   "title": "Player can mint more fighter NFTs during claim of rewards by leveraging reentrancy on the `claimRewards() function`",
+   "locations": [
+    {
+     "file": "t.sol"
+    },
+    {
+     "file": "IERC721Receiver.sol"
+    }
+   ],
+   "description": "When a fighting round ends, winners for the current round get picked and allocated respective rewards. These rewards are fighter NFTs that can be claimed by such winners. When you claim your rewards for a round or several rounds, the `numRoundsClaimed` state variable which stores the number of rounds you've claimed for gets updated to reflect your claim and each winner can only ever claim up to the amounts they win for each given round. That means if you try to batch-claim for two given rounds for which you won 2 fighter NFTs, your NFT count after the claim should be whatever your current balance of NFT is plus 2 fighter NFTs.\n\nThe issue here is that there's a way to mint additional fighter NFTs on top of the fighter NFTs you're owed for winning even though the `claimRewards` function has implemented a decent system to prevent over-claims. For one, it's relatively complex to spoof a call pretending to be the `_mergingPoolAddress` to mint but a malicious user doesn't need to worry too much about that to mint more fighters; they just need to leverage using a smart contract for engineering a simple reentrancy.\n\n### Proof of Concept\n\nConsider this call path that allows a malicious user to reach this undesired state:\n\n1.  In-session fight round gets finalized.\n2.  An admin picks winners for the just finalized round.\n3.  Alice, one of the winners is entitled to 2 fighter NFTs just like Bob and decides to claim rewards for the rounds she participated in but keep in mind she joined t",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/37"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Almost all rarity rank combinations cannot be, and are not uniformly, generated",
+   "locations": [
+    {
+     "file": "src/AiArenaHelper.sol",
+     "start_line": 107,
+     "end_line": 109
+    },
+    {
+     "file": "src/AiArenaHelper.sol",
+     "start_line": 20,
+     "end_line": 20
+    }
+   ],
+   "description": "Only a tiny fraction, 0.0002427\\%, of all rarity rank combinations are possible.\nThe probability distribution of the possible combinations (assuming the DNA is uniformly random) is not uniform: 24\\% of combinations are twice as likely as the rest.\n\n### Proof of Concept\n\n`AiArenaHelper.createPhysicalAttributes()` may set six `finalAttributeProbabilityIndexes` using the following calculation.\n\n`attributeToDnaDivisor` [is by default `[2, 3, 5, 7, 11, 13]`](https://github.com/code-423n4/2024-02-ai-arena/blob/cd1a0e6d1b40168657d1aaee8223dc050e15f8cc/src/AiArenaHelper.sol#L20). Each `rarityRank` by itself is in the range `0..99`, and ostensibly the total number of combinations of the six `rarityRank`s should then be 100\\^6. However, only 2,427,000 different combinations are possible, which is only 0.0002427\\% of all combinations that should be possible.\n\nAs a function of `dna` the vector of the six `rarityRank`s repeats every 3,003,000 integers (=2 &bull; 3 &bull; 5 &bull; 7 &bull; 11 &bull; 13 &bull; 100). But it turns out that 576,000 of these appear twice. For example, a `dna` of `0` or `1` yield the same combination of `rarityRank`s (`[0,0,0,0,0,0]`), as do `16` and `17` (`[8,5,3,2,1,1]`), and `22` and `23` (`[11,7,4,3,2,1]`), etc.\nThat is, about 24\\% of the combinations are twice as likely as the rest.\n\nThe `rarityRank`s are input to `dnaToIndex()` which then will also be biased and restricted in output (depending on the attribute probabilities).\n\n### Recommended Mitigation St",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/1979"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Minter / Staker / Spender roles can never be revoked",
+   "locations": [
+    {
+     "file": "src/Neuron.sol",
+     "start_line": 93,
+     "end_line": 96
+    },
+    {
+     "file": "test/Neuron.t.sol",
+     "start_line": 39,
+     "end_line": 39
+    },
+    {
+     "file": "src/Neuron.sol",
+     "start_line": 68,
+     "end_line": 77
+    }
+   ],
+   "description": "From Neuron::addMinter and AccessControl::setupRole\n\n*   Roles of minter, staker, spender can never be revoked due to missing default admin implementation. The `DEFAULT_ADMIN_ROLE` = 0x00 which is default role which is admin to all the roles, and the real contract owner should  own this role, since it is not granted, the owner cannot govern the roles.\n\n*   Another wrong implemnatation is using `_setupRole` to grant roles intead of using `_grantRole`, because of the warnings in the library contract.\n\nFrom Openzeppelin::AccessControl and AccessControl::setupRole\n\n### Proof of Concept\n\n*   As you can see the owner cannot revoke becasue there is no admin for that role, owner should be a default admin for all the roles granted.\n\n- Now paste the below POC into test/Neuron.t.sol and run `forge t --mt test_POC_Revoke -vvvv`.\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nModify the constructor on Neuron.sol to grant default admin role to owner.\n\n**hickuphh3 (judge) commented:**\n > Selecting as best report because it also mentions that `_grantRole` should be used instead of `_setupRole`.\n > \n > I'm excluding admin error in this. Simply about functionality: not being able to revoke roles might be problematic for deprecation / migration purposes.\n\n***",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/1507"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "Fighter created by `mintFromMergingPool` can have arbitrary weight and element",
+   "locations": [
+    {
+     "file": "src/FighterFarm.sol",
+     "start_line": 313,
+     "end_line": 331
+    },
+    {
+     "file": "src/MergingPool.sol",
+     "start_line": 139,
+     "end_line": 167
+    }
+   ],
+   "description": "<br>\n\n*   Fighter created by mintFromMergingPool can have arbitrary weight and element like 0 or 2&ast;&ast;256 - 1\n*   Invalid weight and element could greatly affect AI Arena battles.\n\n### Proof of Concept\n\nWhen someone claim their nft rewards from MergingPool, they can input `customeAttributes` and create fighters with arbitrary values since currently there is no check on `customeAttributes` and it could varies from 0 to 2&ast;&ast;256 - 1 (type(uint256).max):\n\n<Details>\n\n</details>\n\nThis allow creating fighters with element and weight range from 0 to 2&ast;&ast;256 - 1 and can have negative impact on AI Arena matches according to the doc here , for example:\n\n*   Weight is described in the doc as `used to calculate how far the fighter moves when being knocked back.`. If an nft has extremely large weight like 2&ast;&ast;256- 1, then it could never be knocked back\n*   Element can only be one of Fire, Electricity or Water, an nft with element outside of this list could be created.\n\nBelow is a POC, save the test case to contract `MergingPoolTest` under file `test/MergingPool.t.sol` and run it using command:\n`forge test --match-path test/MergingPool.t.sol --match-test testClaimRewardsArbitraryElementAndWeight -vvvv`\n\n### Recommended Mitigation Steps\n\nI recommend checking `customAttributes` in function `mintFromMergingPool` and only restrict `weight` and `element` in predefined ranges. For example, weight must be in range \\[65, 95], element must be in range \\[0,2].\n\n**brandinho ",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/932"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "DoS in `MergingPool::claimRewards` function and potential DoS in `RankedBattle::claimNRN` function if called after a significant amount of rounds passed",
+   "locations": [
+    {
+     "file": "src/MergingPool.sol",
+     "start_line": 139,
+     "end_line": 139
+    },
+    {
+     "file": "src/RankedBattle.sol",
+     "start_line": 294,
+     "end_line": 294
+    }
+   ],
+   "description": "The `MergingPool::claimRewards` function loop through last claimed round ID to the latest round ID (  ):\n\nAlso there's another nested loop which loops through all the winners each round. Thus, it will become very expensive to claim rewards and eventually leads to block gas limit. Due to which some users may never be able to claim their rewards.\n\nTherefore, If user try to claim their rewards after many rounds has passed then due to the above mentioned loops, it will consume a lot of gas and eventually leads to block gas limit.\n\nSimilarly, the `RankedBattle::claimNRN` function loop through last claimed round ID to the latest round ID (  ) :\n\nAlthough, it's relatively difficult to reach the block gas limit in `claimNRN` function as compared to `claimRewards` function, but still it's possible.\n\n### Proof of Concept\n\nFor `claimRewards` function, Add the below function in `MergingPool.t.sol`:\n\nYou can run the test by:\n\nHere I had considered 3 users, user1, user2, and user3. After each `offset` rounds, I picked `user3` as a winner. There were total of 315 ( `offset` &ast; `totalWin` ) rounds passed and `user3` won in 9 of them. Then I tried to claim rewards for `user3` and it consumed more than 4M gas.\n\nAlso the more the round in which `user3` has won, the more gas it will consume. Even if `offset` is 1 and `totalWin` is 9 ( i.e total of 9 rounds out of which `user3` won in 9 of them ), it will consume more than 3.4M gas.\n\nAlso, we've considered only 2 winners per round, as the numb",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/868"
+  },
+  {
+   "id": "M-05",
+   "severity": "medium",
+   "title": "Can mint NFT with the desired attributes by reverting transaction",
+   "locations": [
+    {
+     "file": "t.sol"
+    }
+   ],
+   "description": "All the attributes of the NFT that should be randomly determined are set in the same transaction which they're claimed. Therefore, if a user uses a contract wallet, they can intentionally revert the transaction and retry minting if they do not get the desired attribute.\n\n### Proof of Concept\n\nFirst, add the `PoCCanClaimSpecificAttributeByRevert` contract at the bottom of the FighterFarm.t.sol file. This contract represents a user-customizable contract wallet. If the user does not get an NFT with desired attributes, they can revert the transaction and retry minting again.\n\nThen, add this test to the FighterFarm.t.sol file and run it.\n\n### Recommended Mitigation Steps\n\nUsers should only request minting, and attributes values should not be determined in the transaction called by the user. When a user claims an NFT, it should only mint the NFT and end. The attribute should be set by the admin or third-party like chainlink VRF after minting so that the user cannot manipulate it.\n\nIt’s not about lack of randomless problem, this is about setting attributes at same transaction when minting NFT. Even if you use chainlink, the same bug can happen if you set the attribute and mint NFTs in the same transaction.\n\n**brandinho (AI Arena) confirmed**\n\n_Note: For full original discussion, see here._\n\n**AI Arena mitigated:**\n> Updated dna generation in reRoll and updated dna generation in claimFighters.<br>\n> https://github.com/ArenaX-Labs/2024-02-ai-arena-mitigation/pull/11\n> \n> Fixed dna gen",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/376"
+  },
+  {
+   "id": "M-06",
+   "severity": "medium",
+   "title": "NFTs can be transferred even if StakeAtRisk remains, so the user's win cannot be recorded on the chain due to underflow, and can recover past losses that can't be recovered (steal protocol's token)",
+   "locations": [
+    {
+     "file": "src/RankedBattle.sol",
+     "start_line": 285,
+     "end_line": 286
+    },
+    {
+     "file": "src/RankedBattle.sol",
+     "start_line": 495,
+     "end_line": 496
+    }
+   ],
+   "description": "<br>\n\nCannot record a user's victory on-chain, and it may be possible to recover past losses (which should impossible).\n\n### Proof of Concept\n\nIf you lose in a game, `_addResultPoints` is called, and the staked tokens move to the StakeAtRisk.\n\nIf a Fighter NFT has NRN tokens staked, that Fighter NFT is locked and cannot be transfered. When the tokens are unstaked and the remaining `amountStaked[tokenId]` becomes 0, the Fighter NFT is unlocked and it can be transfered. However, it does not check whether there are still tokens in the StakeAtRisk of the Fighter NFT.\n\nUnstaked Fighter NFTs can now be traded on the secondary market. Suppose another user buys this Fighter NFT with remaining StakeAtRisk.\n\nNormally, if you win a game, you can call `reclaimNRN` to get the tokens back from StakeAtRisk.\n\nHowever, if a new user becomes the owner of the Fighter NFT, it does not work as intended.\n\nThe `_addResultPoints` might revert due to the underflow at `reclaimNRN`'s `amountLost[fighterOwner] -= nrnToReclaim`. Therefore, the new owner cannot record a victory on-chain with the purchased NFT until the end of this round.\n\nEven if the new owner already has another NFT and has a sufficient amount of `amountLost[fighterOwner]`, there is a problem.\n\n*   Alice buy the NFT2(tokenId 2) from the secondary market, which has 30 stakeAtRisk.\n    *   stakeAtRisk of NFT2: 30\n    *   amountLost: 0\n*   Alice also owns the NFT1(tokenId 1) and has 100 stakeAtRisk in the same round.\n    *   stakeAtRisk of ",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/137"
+  },
+  {
+   "id": "M-07",
+   "severity": "medium",
+   "title": "Erroneous probability calculation in physical attributes can lead to significant issues",
+   "locations": [
+    {
+     "file": "src/AiArenaHelper.sol",
+     "start_line": 106,
+     "end_line": 106
+    },
+    {
+     "file": "src/AiArenaHelper.sol",
+     "start_line": 165,
+     "end_line": 165
+    }
+   ],
+   "description": "To determine what physical attributes a user gets first we obtain a `rarityRank` which is computed from the DNA.\n\nAiArenaHelper.sol#L106-L110\n\nHere since we use `% 100` operation is used, the range of `rarityRank` would be \\[0,99].\n\nThis `rarityRank` is used in the `dnaToIndex` to determine the final attribute of the part.\n\nAiArenaHelper.sol#L165-L186\n\nThere is however, a very subtle bug in the calculation above due to the use of `cumProb >= rarityRank` as opposed to `cumProb > rarityRank`.\n\nTo explain the above, I will perform a calculation using a simple example. Let's say we only have 2 possible attributes and the `attrProbabilities` is \\[50, 50].\n\n1.  First iteration, when `i = 0`, we have `cumProb = 50`, for the `if (cumProb >= rarityRank)` to be entered the range of values `rarityRank` can be is \\[0, 50]. Therefore there is a 51\\% chance of obtaining this attribute\n\n2.  Next iteration, when `i = 1`, we have `cumProb = 100`, for the `if (cumProb >= rarityRank)` to be entered the range of values `rarityRank` can be is \\[51, 99]. Therefore there is a 49\\% chance of obtaining this attribute.\n\nThis means that for values in the first index, the probability is 1\\% greater than intended and for values in the last index the probability is 1\\% lesser than intended. This can be significant in certain cases, let us run through two of them.\n\n**Case 1: The first value in `attrProbabilities` is 1.**\n\nIf the first value in `attrProbabilities` is 1. Let's say \\[1, 99].\n\nThen in reality ",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/112"
+  },
+  {
+   "id": "M-08",
+   "severity": "medium",
+   "title": "Burner role cannot be revoked",
+   "locations": [
+    {
+     "file": "src/GameItems.sol",
+     "start_line": 185,
+     "end_line": 188
+    },
+    {
+     "file": "src/GameItems.sol",
+     "start_line": 242,
+     "end_line": 245
+    }
+   ],
+   "description": "In `GameItems::setAllowedBurningAddresses` the admin can update the `allowedBurningAddresses` mapping.\n\nThis mapping is used to check if the `msg.sender` has permission to burn specific amount of game items from an account. This can happen through the `burn` function.\n\nHowever `setAllowedBurningAddresses()` works only one way. I mean that the admin can give permission, but not revoke it.\n\n### Proof of Concept\n\nImagine the following scenario. Admin calls `setAllowedBurningAddresses` with wrong address. Now this address has the permission to burn any token from any user. Now no one can remove the wrong address from the mapping.\n\n### Recommended Mitigation Steps\n\nUse `adjustAdminAccess` function as an example:\n\nSo the new `setAllowedBurningAddresses` function should look something like this:\n\nNow even if the admin sets the wrong address, he can immediately change it.\n\n**hickuphh3 (judge) decreased severity to Medium and commented:**\n > Similar to M-02, but the root causes are different even though the effect is the same.\n\n**AI Arena mitigated:**\n> https://github.com/ArenaX-Labs/2024-02-ai-arena-mitigation/pull/18\n\n**Status:** Not fully mitigated. Full details in report from d3e4, and also included in the Mitigation Review section below.\n\n***",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/47"
+  },
+  {
+   "id": "M-09",
+   "severity": "medium",
+   "title": "Constraints of `dailyAllowanceReplenishTime` and `allowanceRemaining` during `mint()` can be bypassed by using alias accounts & `safeTransferFrom()`",
+   "locations": [
+    {
+     "file": "src/GameItems.sol",
+     "start_line": 158,
+     "end_line": 161
+    },
+    {
+     "file": "src/GameItems.sol",
+     "start_line": 291,
+     "end_line": 303
+    }
+   ],
+   "description": "The mint() function in `GameItems.sol` constraints a user from minting more than 10 game items in 1 day. This constraint can easily be bypassed since a similar check is missing inside the safeTransferFrom() function:\n\nMissing check:\n\n**Note:** This could also lead to a situation where a NRN whale having enough funds can buy the complete supply of the game items within minutes by using his multiple alias accounts.\n\n### Proof of Concept\n\n*   Alice *(ownerAddress)* buys 10 batteries. She can't buy anymore until 1 day has passed.\n*   Alice transfers some of her NRN to Bob *(Alice's alternate account)*.\n*   Bob buys 10 batteries and transfers them to Alice, bypassing the constraints.\n\nAdd the following inside `test/GameItems.t.sol` and run with `forge test --mt test_MintGameItems_FromMultipleAccs_ThenTransfer -vv`:\n\n### Tools used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nAdd the same check inside `safeTransferFrom()` too:\n\n**hickuphh3 (judge) commented:**\n > Agree with the issue. The main impact is about bypassing replenishing / minting limits for **a specific account** by minting batteries / redeeming passes with multiple accounts & transferring all to that 1 account for consumption || transferring fighter NFTs back and forth across multiple wallets.\n\n***",
+   "url": "https://github.com/code-423n4/2024-02-ai-arena-findings/issues/43"
+  }
+ ],
+ "notes": ""
+}

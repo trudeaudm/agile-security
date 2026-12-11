@@ -1,0 +1,64 @@
+{
+ "id": "c4-2024-03-coinbase",
+ "source": "https://github.com/code-423n4/2024-03-coinbase@7f1247206b40c8012589c0d2639471a84cc6c2dd",
+ "scope": [
+  "src/SmartWallet/MultiOwnable.sol",
+  "src/SmartWallet/ERC1271.sol",
+  "src/SmartWallet/CoinbaseSmartWalletFactory.sol",
+  "src/SmartWallet/CoinbaseSmartWallet.sol",
+  "src/WebAuthnSol/WebAuthn.sol",
+  "src/FreshCryptoLib/FCL.sol",
+  "src/MagicSpend/MagicSpend.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-03-coinbase-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Remove owner calls can be replayed to remove a different owner at the same index, leading to severe issues when combined with lack of last owner guard",
+   "locations": [],
+   "description": "Users are able to upgrade their account's owners via either directly onto the contract with a regular transaction or via an ERC-4337 EntryPoint transaction calling `executeWithoutChainIdValidation`. If a user chooses to use a combination of these methods it's very likely that the addresses at a particular ownership index differ across chain. Therefore if a user later calls `removeOwnerAtIndex` on another chain will end up removing different addresses on different chains. It is unlikely this would be the user's intention. The severity of this ranges from minimal (the user can just add the mistakenly removed owner back) or critical (the user mistakenly removes their only accessible owner on a specific chain, permanently locking the account).\n\n### Proof Of Concept\n\nScenario A: Alice permanently bricks her account on an unused chain:\n\n1.  Alice has a CoinbaseSmartWallet, and uses it on Base, Ethereum & Optimism\n2.  Alice later decides to add a new owner using a cross-chain `executeWithoutChainIdValidation`\n3.  Alice later wants to remove the initial owner (index 0) and does so by signing another cross-chain replayable signature\n4.  Despite it not being her intention anyone could take that signature and replay it on Arbitrum, Avalanche, etc as there is no check to stop the user from removing the final owner\n\nScenario A: Alice adds owners using both methods and ends up with undesired results:\n\n1.  Alice has a CoinbaseSmartWallet and uses it across all chains\n2.  She has Gnosis Safe",
+   "url": "https://github.com/code-423n4/2024-03-coinbase-findings/issues/114"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Balance check during `MagicSpend` validation cannot ensure that `MagicSpend` has enough balance to cover the requested fund",
+   "locations": [
+    {
+     "file": "src/MagicSpend/MagicSpend.sol",
+     "start_line": 130,
+     "end_line": 135
+    },
+    {
+     "file": "src/MagicSpend/MagicSpend.sol",
+     "start_line": 160,
+     "end_line": 160
+    }
+   ],
+   "description": "Balance check during `MagicSpend` validation cannot ensure that `MagicSpend` has enough balance to cover the requested fund.\n\n### Proof of Concept\n\n1.  EntryPoint executes userOps by two loops: validation loop and execution loop.\n2.  Suppose we have two userOps using `MagicSpend`:\n    *   userOp1 with `withdrawAmount` 100\n    *   userOp2 with `withdrawAmount` 150\n\n3.  userOp1 and userOp2 are packed together as `UserOperation[]` ops and ops will be executed by entryPoint through the `handleOps` method\n4.  Suppose the balance of MagicSpend is 200.\n5.  During the validation loop:\n    *   `validatePaymasterUserOp` will be called during userOp1 validation and pass for  address(this).balance (=200) is larger than withdrawAmount (=100)\n    *   `validatePaymasterUserOp` will be called during userOp1 validation and pass for  address(this).balance (=200) is larger than withdrawAmount (=150)\n\n6.  During the execution loop:\n    *   The balance of MagicSpend is 200\n    *   The request fund of userOp1 and userOp2 is 100+150=250 > 200\n\n*   After executing `postOp` of userOp1, the balance of MagicSpend is 100.\n\n*   When executing `postOp` of userOp2, MagicSpend does not have enough balance to cover the requested fund (=150) of userOp2 and the execution will fail.\n\n*   So, a balance check during MagicSpend validation cannot ensure that MagicSpend has enough balance to cover the requested fund.\n\n### Recommended Mitigation Steps\n\nUse a state instead of `address(this).balance` to record the rema",
+   "url": "https://github.com/code-423n4/2024-03-coinbase-findings/issues/110"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Users can front run the signature of the paymaster operation leading to some problems",
+   "locations": [
+    {
+     "file": "src/MagicSpend/MagicSpend.sol",
+     "start_line": 181,
+     "end_line": 181
+    },
+    {
+     "file": "src/MagicSpend/MagicSpend.sol",
+     "start_line": 109,
+     "end_line": 109
+    }
+   ],
+   "description": "The paymaster is an extension of the eip-4337, normally the paymaster is willing to pay a user transaction if the account can return the amount of gas at the final of the transaction.\n\nIn the context of the coinbase smart wallet, the paymaster is the contract call magicSpend.sol, This contract exposes the normal function needed to be a paymaster:\n\n    function validatePaymasterUserOp\n        (PackedUserOperation calldata userOp, bytes32 userOpHash, uint256 maxCost)\n        external returns (bytes memory context, uint256 validationData);\n\n    function postOp\n        (PostOpMode mode, bytes calldata context, uint256 actualGasCost, uint256 actualUserOpFeePerGas)\n        external;\n\nThe magic spend is also implementing the entry point deposit, unlock and withdraw functions as required.\n\nAddionally of this the magicSpend is implementing a withdraw functions for users:\n\n    file:https://src/MagicSpend/MagicSpend.sol#L181\n     function withdraw(WithdrawRequest memory withdrawRequest) external {\n            _validateRequest(msg.sender, withdrawRequest);\n\n            if (!isValidWithdrawSignature(msg.sender, withdrawRequest)) {\n                revert InvalidSignature();\n            }\n\n            if (block.timestamp > withdrawRequest.expiry) {\n                revert Expired();\n            }\n\n            // reserve funds for gas, will credit user with difference in post op\n            _withdraw(withdrawRequest.asset, msg.sender, withdrawRequest.amount);\n        }\n\nLink\n\nThe problem is t",
+   "url": "https://github.com/code-423n4/2024-03-coinbase-findings/issues/39"
+  }
+ ],
+ "notes": ""
+}
