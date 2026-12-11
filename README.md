@@ -33,7 +33,10 @@ src/agile_audit/
   sandbox/             Sandbox interface, Docker implementation, unsandboxed dev runner
   static/              pre-flight build and Slither
   llm/                 Claude API client, prices, per-job spend cap, call log, scripted fake
-  agents/              tool loop, code-reading tools, prompts, context/hunter/triage agents
+  agents/              tool loop, code-reading tools, prompts, context/hunter/triage agents,
+                       exploit (PoC) agent and critic
+  verify.py            independent verifier: re-runs each PoC in a clean copy, sets "confirmed"
+  workspace.py         isolated copies of the prepared project
   models.py            shared types (Signal, Candidate, Finding, ...)
   tiers.py             tier config loader
   cli.py               `agile` command

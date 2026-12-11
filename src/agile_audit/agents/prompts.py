@@ -244,3 +244,88 @@ TRIAGE_SCHEMA = {
     "required": ["issues", "dropped"],
     "additionalProperties": False,
 }
+
+POC_TASK = """\
+System model:
+{system_model}
+
+Finding to demonstrate (id {finding_id}):
+{finding}
+
+Write a Foundry test that proves this finding is real by exploiting it, then run it.
+
+Requirements:
+- Write the whole test file with write_test. It is saved as {test_path}. Import \
+forge-std with `import "forge-std/Test.sol";` and import project contracts by their path \
+from the project root (for example `import "src/Vault.sol";`); fix the paths if the \
+compiler complains. Look in the existing tests (list_files on the test folder) for \
+deployment helpers you can reuse.
+- In setUp, deploy and configure the contracts the way the protocol would really be deployed. \
+Privileged roles (owner, admin) do the setup. The attacker is a separate, unprivileged \
+address, unless the finding is precisely that an unprivileged user can obtain a role.
+- Name the test function `test_exploit`. It performs the attack and then asserts the impact: \
+attacker profit, victim loss, funds locked, an invariant broken, or a call that should \
+succeed reverting. The test must pass only because the bug exists; it must fail on correctly \
+fixed code.
+- Do not fake the outcome: no vm.store, vm.etch or vm.mockCall on the contracts under test, \
+no pranking as a trusted role for the attack itself, and vm.deal only to give actors \
+realistic starting funds. Mock external dependencies (tokens, oracles) only as far as needed \
+to deploy, and make them behave like the real ones would.
+- There is no network: no mainnet forks.
+- Run it with run_test, read the output, and fix the test until it passes. You have \
+{max_runs} test runs.
+
+When finished, call submit:
+- outcome "confirmed" if test_exploit passes and demonstrates the impact,
+- outcome "not_exploitable" if you found the finding is wrong (explain the exact reason, \
+for example the check that prevents it),
+- outcome "gave_up" if you could not get a working test.
+"""
+
+CRITIC_TASK = """\
+You are the critic. Your job is to argue against each finding below before it reaches the \
+client, and to keep only what holds up. For each finding, check against the code:
+- Is it real? Does the cited code actually behave as described?
+- Is it in scope, and does it rely on a trusted admin acting maliciously or on an \
+unrealistic precondition?
+- If there is an exploit test, does it demonstrate the claimed impact honestly, without \
+faking state (vm.store, vm.etch, mocking the contract under test), without the attacker \
+using privileged roles, and with assertions that match the claim?
+- Is the severity right on the scale? Downgrade inflated severities; upgrade only with a \
+concrete reason.
+
+System model:
+{system_model}
+
+Findings (JSON):
+{findings}
+
+Give a verdict for every finding id: "valid" (keep, with the severity you judge right), \
+or "invalid" (explain precisely why). Keep notes short and factual.
+"""
+
+CRITIC_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdicts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "finding_id": {"type": "string"},
+                    "verdict": {"type": "string", "enum": ["valid", "invalid"]},
+                    "severity": {
+                        "type": "string",
+                        "enum": ["critical", "high", "medium", "low", "info"],
+                    },
+                    "poc_honest": {"type": "boolean"},
+                    "notes": {"type": "string"},
+                },
+                "required": ["finding_id", "verdict", "severity", "poc_honest", "notes"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["verdicts"],
+    "additionalProperties": False,
+}
