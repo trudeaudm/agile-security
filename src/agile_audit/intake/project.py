@@ -110,6 +110,13 @@ def code_hash(root: Path) -> str:
     return h.hexdigest()
 
 
+def scope_hash(root: Path, files: list[str]) -> str:
+    h = hashlib.sha256()
+    for rel in files:
+        h.update(rel.encode() + b"\0" + hashlib.sha256((root / rel).read_bytes()).digest())
+    return h.hexdigest()
+
+
 def analyze(
     root: Path,
     scope: list[str] | None = None,
@@ -143,6 +150,7 @@ def analyze(
         nsloc=sum(by_file.values()),
         nsloc_by_file=by_file,
         code_hash=code_hash(root),
+        scope_hash=scope_hash(root, in_scope),
         solc_versions=sorted(pragmas),
         has_tests=has_tests,
         commit=commit,

@@ -128,6 +128,7 @@ class ProjectInfo(BaseModel):
     nsloc: int
     nsloc_by_file: dict[str, int]
     code_hash: str
+    scope_hash: str = ""  # in-scope files only; the verifier checks it before every run
     solc_versions: list[str] = Field(default_factory=list)
     has_tests: bool = False
     commit: str | None = None
