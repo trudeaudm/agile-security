@@ -1,0 +1,41 @@
+# Standard: a full audit for most projects.
+name = "standard"
+display_name = "Standard"
+price_usd = 499
+turnaround_hours = 24
+max_nsloc = 4000
+spend_cap_usd = 120
+
+[models]
+context = "claude-opus-5-5"
+hunter = "claude-opus-5-5"
+triage = "claude-sonnet-5-5"
+poc = "claude-opus-5-5"
+critic = "claude-opus-5-5"
+report = "claude-sonnet-5-5"
+
+[hunters]
+lenses = [
+  "access-control",
+  "reentrancy-and-external-calls",
+  "math-and-accounting",
+  "logic-and-state",
+  "oracle-and-price-manipulation",
+  "signatures-and-replay",
+  "upgrades-and-initialization",
+  "denial-of-service-and-mev",
+]
+passes = 2
+max_turns = 40
+
+[poc]
+threshold = "medium"
+max_attempts = 4
+max_candidates = 15
+
+[fuzzing]
+enabled = true            # not built yet in Phase 1; reserved
+duration_minutes = 60
+
+[critic]
+enabled = true

@@ -1,0 +1,33 @@
+# Starter: the volume product for first projects.
+# Prices and limits are placeholders to test, not researched figures.
+name = "starter"
+display_name = "Starter"
+price_usd = 99
+turnaround_hours = 2
+max_nsloc = 1000
+spend_cap_usd = 25
+
+[models]
+context = "claude-sonnet-5-5"
+hunter = "claude-sonnet-5-5"
+triage = "claude-haiku-5-5"
+poc = "claude-opus-5-5"
+critic = "claude-opus-5-5"
+report = "claude-haiku-5-5"
+
+[hunters]
+# Bug-class lenses run in parallel; each hunter reads the whole in-scope code through one lens.
+lenses = ["access-control", "reentrancy-and-external-calls", "math-and-accounting", "logic-and-state"]
+passes = 1
+max_turns = 30
+
+[poc]
+threshold = "high"        # write exploit tests only at or above this severity
+max_attempts = 3
+max_candidates = 6
+
+[fuzzing]
+enabled = false
+
+[critic]
+enabled = true

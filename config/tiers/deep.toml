@@ -1,0 +1,42 @@
+# Deep: for code holding pooled funds or using price oracles.
+name = "deep"
+display_name = "Deep"
+price_usd = 2499
+turnaround_hours = 72
+max_nsloc = 12000
+spend_cap_usd = 600
+
+[models]
+context = "claude-opus-5-5"
+hunter = "claude-opus-5-5"
+triage = "claude-sonnet-5-5"
+poc = "claude-opus-5-5"
+critic = "claude-opus-5-5"
+report = "claude-sonnet-5-5"
+
+[hunters]
+lenses = [
+  "access-control",
+  "reentrancy-and-external-calls",
+  "math-and-accounting",
+  "logic-and-state",
+  "oracle-and-price-manipulation",
+  "signatures-and-replay",
+  "upgrades-and-initialization",
+  "denial-of-service-and-mev",
+  "economic-attacks",
+]
+passes = 4
+max_turns = 50
+
+[poc]
+threshold = "medium"
+max_attempts = 5
+max_candidates = 40
+
+[fuzzing]
+enabled = true            # not built yet in Phase 1; reserved
+duration_minutes = 480
+
+[critic]
+enabled = true
