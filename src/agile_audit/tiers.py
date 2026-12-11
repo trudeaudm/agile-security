@@ -29,6 +29,7 @@ class Hunters(BaseModel):
     lenses: list[str]
     passes: int = 1
     max_turns: int = 30
+    effort: str = "high"
 
 
 class Poc(BaseModel):

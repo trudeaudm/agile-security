@@ -32,6 +32,8 @@ src/agile_audit/
   intake/              fetch and pin code, scope, nSLOC, tier fit, code hash
   sandbox/             Sandbox interface, Docker implementation, unsandboxed dev runner
   static/              pre-flight build and Slither
+  llm/                 Claude API client, prices, per-job spend cap, call log, scripted fake
+  agents/              tool loop, code-reading tools, prompts, context/hunter/triage agents
   models.py            shared types (Signal, Candidate, Finding, ...)
   tiers.py             tier config loader
   cli.py               `agile` command
@@ -45,6 +47,7 @@ uv venv && uv pip install -e '.[dev]'
 docker/sandbox/build.sh                      # once; about a minute
 .venv/bin/agile intake tests/fixtures/simple-vault --tier starter
 .venv/bin/agile static tests/fixtures/simple-vault
+ANTHROPIC_API_KEY=... .venv/bin/agile hunt tests/fixtures/simple-vault --tier starter
 .venv/bin/pytest -q                          # Docker tests skip when the image is missing
 ```
 
