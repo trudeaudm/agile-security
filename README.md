@@ -37,6 +37,8 @@ src/agile_audit/
                        exploit (PoC) agent and critic
   verify.py            independent verifier: re-runs each PoC in a clean copy, sets "confirmed"
   workspace.py         isolated copies of the prepared project
+  report/              Markdown and JSON report, PoC files
+  pipeline.py          the stage sequence, checkpoints, time and spend limits per stage
   models.py            shared types (Signal, Candidate, Finding, ...)
   tiers.py             tier config loader
   cli.py               `agile` command
@@ -50,9 +52,19 @@ uv venv && uv pip install -e '.[dev]'
 docker/sandbox/build.sh                      # once; about a minute
 .venv/bin/agile intake tests/fixtures/simple-vault --tier starter
 .venv/bin/agile static tests/fixtures/simple-vault
-ANTHROPIC_API_KEY=... .venv/bin/agile hunt tests/fixtures/simple-vault --tier starter
+ANTHROPIC_API_KEY=... .venv/bin/agile audit tests/fixtures/simple-vault --tier starter --job-dir jobs/demo
 .venv/bin/pytest -q                          # Docker tests skip when the image is missing
 ```
 
 A source can be a local directory or a git URL pinned to a commit:
 `https://github.com/org/repo@<commit>`.
+
+## How an audit runs
+
+`intake -> build -> static -> context -> hunt -> triage -> exploit -> critic -> report`
+
+Every tier runs the same stages; the tier file sets how many hunters, which models, which
+severities get exploit tests, the deadline and the spend cap. Each stage must finish by a
+set share of the deadline and leave a set share of the spend cap for later stages, so a job
+degrades gracefully (and says so in the report) instead of running late or over budget.
+Checkpoints under `<job>/state/` let a crashed job resume where it stopped.

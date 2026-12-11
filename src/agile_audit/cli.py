@@ -88,6 +88,28 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_audit(args: argparse.Namespace) -> int:
+    """Full audit: every stage, report written to <job-dir>/report. Resumes if re-run."""
+    import logging
+
+    from .pipeline import BuildFailed, Pipeline
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    tier = load_tier(args.tier)
+    job_dir = Path(args.job_dir or Path("jobs") / Path(tempfile.mkdtemp(prefix="job-")).name)
+    try:
+        result = Pipeline(args.source, tier, job_dir, scope=args.scope).run()
+    except IntakeError as e:
+        print(f"intake refused: {e}", file=sys.stderr)
+        return 2
+    except BuildFailed as e:
+        print(f"build failed in the sandbox:\n{e}", file=sys.stderr)
+        return 3
+    print(f"report: {result.report['markdown']}")
+    print(json.dumps({"findings": len(result.findings), "spend": result.spend}, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agile", description="Agile Security audit engine")
     sub = p.add_subparsers(dest="command", required=True)
@@ -112,6 +134,13 @@ def build_parser() -> argparse.ArgumentParser:
     common(sp)
     sp.add_argument("--tier", default="starter")
     sp.set_defaults(func=cmd_hunt)
+
+    sp = sub.add_parser("audit", help="run a full audit and write the report")
+    sp.add_argument("source", help="local path, or git URL with optional @commit")
+    sp.add_argument("--tier", default="starter")
+    sp.add_argument("--scope", nargs="*")
+    sp.add_argument("--job-dir", help="job folder; re-running with the same folder resumes")
+    sp.set_defaults(func=cmd_audit)
     return p
 
 
