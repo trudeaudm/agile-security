@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..llm import LLM, BudgetExceeded
+from ..llm import LLM, BudgetExceeded, StageLimit
 
 
 @dataclass
@@ -41,7 +41,7 @@ class Tool:
 class AgentRun:
     messages: list[dict[str, Any]]
     turns: int = 0
-    stop: str = ""  # "done", "end_turn", "max_turns", "budget", "refusal", "max_tokens"
+    stop: str = ""  # done, end_turn, max_turns, budget, time, refusal, max_tokens
     final_text: str = ""
     tool_calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
@@ -86,8 +86,8 @@ def run_agent(
                 tools=schemas,
                 effort=effort,
             )
-        except BudgetExceeded:
-            run.stop = "budget"
+        except StageLimit as e:
+            run.stop = "budget" if isinstance(e, BudgetExceeded) else "time"
             return run
         run.messages.append({"role": "assistant", "content": resp.content})
         run.final_text = resp.text or run.final_text

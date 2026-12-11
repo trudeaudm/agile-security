@@ -329,3 +329,14 @@ CRITIC_SCHEMA = {
     "required": ["verdicts"],
     "additionalProperties": False,
 }
+
+SUMMARY_TASK = """\
+Write the executive summary of a security audit report for the client's developers and \
+decision makers. Use only the facts in the data below: do not add findings, numbers or \
+claims that are not there. 120 to 220 words, plain language, no headings, no bullet lists. \
+Say what was audited, the overall risk picture, the most important issues to fix first \
+(by their report ids), and how many were proven with exploit tests.
+
+Data (JSON):
+{data}
+"""
