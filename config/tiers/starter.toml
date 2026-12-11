@@ -20,6 +20,7 @@ report = "claude-haiku-5-5"
 lenses = ["access-control", "reentrancy-and-external-calls", "math-and-accounting", "logic-and-state"]
 passes = 1
 max_turns = 30
+effort = "medium"
 
 [poc]
 threshold = "high"        # write exploit tests only at or above this severity

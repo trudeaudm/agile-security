@@ -28,6 +28,7 @@ lenses = [
 ]
 passes = 4
 max_turns = 50
+effort = "high"
 
 [poc]
 threshold = "medium"

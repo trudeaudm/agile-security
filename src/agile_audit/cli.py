@@ -49,6 +49,45 @@ def cmd_static(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_hunt(args: argparse.Namespace) -> int:
+    """Intake, static analysis, context, hunters and triage. Needs ANTHROPIC_API_KEY."""
+    from .agents.codetools import CodeBase
+    from .agents.context import build_system_model
+    from .agents.hunter import run_hunters
+    from .agents.triage import triage
+    from .llm import AnthropicLLM, Budget, CallLog
+
+    ws = _workspace(args.workspace)
+    tier = load_tier(args.tier)
+    try:
+        info = intake(args.source, ws, scope=args.scope)
+        check_tier(info, tier)
+    except IntakeError as e:
+        print(f"intake refused: {e}", file=sys.stderr)
+        return 2
+    sandbox = make_sandbox(ws)
+    build = compile_project(sandbox)
+    signals = run_static(sandbox, info)[0] if build.ok else []
+    budget = Budget(tier.spend_cap_usd)
+    llm = AnthropicLLM(budget, CallLog(ws / ".agile" / "calls.jsonl"))
+    code = CodeBase(info)
+    model = build_system_model(llm, code, tier)
+    candidates = run_hunters(llm, code, tier, model, signals)
+    findings, dropped = triage(llm, code, tier, model, candidates, signals)
+    print(
+        json.dumps(
+            {
+                "findings": [f.model_dump(mode="json") for f in findings],
+                "dropped": dropped,
+                "candidates": len(candidates),
+                "spend": budget.summary(),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agile", description="Agile Security audit engine")
     sub = p.add_subparsers(dest="command", required=True)
@@ -68,6 +107,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("static", help="build in the sandbox and run static analysis")
     common(sp)
     sp.set_defaults(func=cmd_static)
+
+    sp = sub.add_parser("hunt", help="run the AI hunters and triage (needs ANTHROPIC_API_KEY)")
+    common(sp)
+    sp.add_argument("--tier", default="starter")
+    sp.set_defaults(func=cmd_hunt)
     return p
 
 
