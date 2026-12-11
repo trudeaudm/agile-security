@@ -1,0 +1,107 @@
+{
+ "id": "c4-2023-09-ondo",
+ "source": "https://github.com/code-423n4/2023-09-ondo@5aa5c88da07c7ab558ab1457a0ec5dd8689e2ba7",
+ "scope": [
+  "contracts/bridge/SourceBridge.sol",
+  "contracts/bridge/DestinationBridge.sol",
+  "contracts/usdy/rUSDY.sol",
+  "contracts/usdy/rUSDYFactory.sol",
+  "contracts/rwaOracles/RWADynamicOracle.sol",
+  "contracts/rwaOracles/IRWADynamicOracle.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2023-09-ondo-findings",
+ "findings": [
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Chain support cannot be removed or cleared in bridge contracts",
+   "locations": [
+    {
+     "file": "contracts/bridge/SourceBridge.sol",
+     "start_line": 121,
+     "end_line": 129
+    },
+    {
+     "file": "contracts/bridge/DestinationBridge.sol",
+     "start_line": 234,
+     "end_line": 240
+    },
+    {
+     "file": "contracts/bridge/SourceBridge.sol",
+     "start_line": 68,
+     "end_line": 71
+    },
+    {
+     "file": "contracts/bridge/DestinationBridge.sol",
+     "start_line": 96,
+     "end_line": 98
+    },
+    {
+     "file": "contracts/external/axelar/StringAddressUtils.sol",
+     "start_line": 34,
+     "end_line": 34
+    },
+    {
+     "file": "contracts/bridge/SourceBridge.sol",
+     "start_line": 68,
+     "end_line": 68
+    }
+   ],
+   "description": "Due to how addresses are handled and stored in the configuration settings, it is not possible to remove chain support in both source and destination bridge contracts.\n\nThe Axelar bridge service uses strings to represent addresses: messages sent to another chain need to specify its destination contract as a string. The protocol decided to follow the same representation and contract store addresses as strings as part of their configuration.\n\nChain support in the bridge contracts is then represented by associating the chain name with the address of the contract, stored as a string. This can be seen in the implementation of `setDestinationChainContractAddress()` for the SourceBridge contract, which stores the string, and the implementation of `addChainSupport()` in the DestinationBridge contract, which stores the hash of the string:\n\nThis also means that checks need to be done based on the stored representation. SourceBridge checks the length of the string, while DestinationBridge checks for a `bytes32(0)` value:\n\nNote that this implies that there is no way to clear these settings and remove chain support. In the case of SourceBridge, any address sent to `setDestinationChainContractAddress()` will be converted to their string representation, which will always have a length greater than zero. For the DestinationBridge, `addChainSupport()` will hash the address parameter and it will be impossible for that hash value to be zero (since it will imply knowing the preimage of zero).\n\n##",
+   "url": "https://github.com/code-423n4/2023-09-ondo-findings/issues/444"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "All bridged funds will be lost for the users using the account abstraction wallet",
+   "locations": [
+    {
+     "file": "contracts/bridge/SourceBridge.sol",
+     "start_line": 61,
+     "end_line": 82
+    },
+    {
+     "file": "contracts/bridge/DestinationBridge.sol",
+     "start_line": 85,
+     "end_line": 114
+    }
+   ],
+   "description": "### Lines of code\n\n<br>\n\n### Impact\n\nUsers with account abstraction wallets have a different address across different chains for same account, so if someone using an account abstraction wallet bridge the asset, assets will be minted to wrong address and lost permanently.\n\n### Proof of Concept\n\nAccount abstraction wallets have been on the rise for quite a time now and have a lot of users. See the below image for the figures by safe wallet (one of the account abstraction wallets):\n\n!https://user-images.githubusercontent.com/135237830/273336415-ecc7eef9-1e00-49b4-b48b-5030d62a372b.png\n\nWith 4.4 million users and 5.4 billion assets, there is very high risk that safe wallet users will try to bridge the assets and loose them.\n\nNow, look at the codebase and understand how the assets will be lost.\n\nIn source bridge in `burnAndCallAxelar` we construct the payload as follow :\n\nHere, we can see the payload passes `msg.sender` as receiving an address on the other chain, assuming that the user has the same address across all the EVM chains; which is not the case if user is using the account abstraction wallet.\n\nThen, it calls the following function passing the payload, which then calls the `callContract` function passing the payload to Axelar Network.\n\nThen, on the destination, any Axelar node can call the `execute()` function, passing in the payload. The tokens will be minted to an account abstraction wallet address of the source chain, but on destination, the same person will not be the",
+   "url": "https://github.com/code-423n4/2023-09-ondo-findings/issues/406"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "Two different transactions can result in the same `txnHash` value, thus breaking the approval process of transaction minting",
+   "locations": [
+    {
+     "file": "contracts/bridge/DestinationBridge.sol",
+     "start_line": 108,
+     "end_line": 109
+    },
+    {
+     "file": "contracts/bridge/DestinationBridge.sol",
+     "start_line": 137,
+     "end_line": 140
+    },
+    {
+     "file": "contracts/bridge/DestinationBridge.sol",
+     "start_line": 90,
+     "end_line": 91
+    }
+   ],
+   "description": "The `DestinationBridge._execute` is an internal function that is executed when contract is called by Axelar Gateway. The `_execute` function stores the `Transaction` struct in the `txnHashToTransaction` mapping as shown below:\n\n    bytes32 txnHash = keccak256(payload);\n    txnHashToTransaction[txnHash] = Transaction(srcSender, amt); \n\nThe transaction hash `txnHash` is calculated by `keccak256(payload)` and the `payload` is an `abi encoded` value consisting of following variables.\n\n    bytes32 version, address srcSender, uint256 amt, uint256 nonce\n\nThe issue here is that the two different `srcChains` with two different `srcAddr` contracts can end up providing the same `txnHash` if the above mentioned `version`, `srcSender`, `amt` and `nonce` are the same. The `_execute` function only restricts the same `srcAddr` to not to use the same `nonce` as shown below:\n\n    if (isSpentNonce[chainToApprovedSender[srcChain]][nonce]) {\n      revert NonceSpent();\n    }\n\nBut the problem is if there are different `srcAddr`s providing the same `payload` it will result into the same `txnHash`.\n\nHence, there could be two transactions with the same transaction hash (`txnHash`). The later transaction will override the `txnToThresholdSet[txnHash]` of the former transaction. As a result, the approval process for transaction minting will be broken.\n\n### Proof of Concept\n\n### Tools Used\n\nVSCode\n\n### Recommended Mitigation Steps\n\nIt is recommended to include the `srcChain` and the `srcAddr` in the paylo",
+   "url": "https://github.com/code-423n4/2023-09-ondo-findings/issues/391"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "Admin can't burn tokens from blocklisted addresses because of a check in `_beforeTokenTransfer`",
+   "locations": [],
+   "description": "The function `burn` is made so the admin can burn rUSDY tokens from **any account** (this is stated in the comments). However, the admin can't burn tokens if the account from which they're trying to burn tokens is blocklisted/sanctioned/not on the allow-list.\n\n### Proof of Concept\n\nLet's check the `burn` function which calls the internal `_burnShares` function:\n\nWe can see that it calls `_beforeTokenTransfer(_account, address(0), _sharesAmount)`.\n\nHere is the code of `_beforeTokenTransfer`:\n\nIn our case, the `form` would be the account from which we're burning tokens, so it'll enter in the 2nd if: `if (from != address(0))`. But given that the account is blocked/sanctioned/not on the allow-list, the transaction will revert and the tokens won't be burned.\n\nGiven that there are separate roles for burning and managing the block/sanctions/allowed lists (`BURNER_ROLE` and `LIST_CONFIGURER_ROLE`), it is very possible that such a scenario would occur.\n\nIn that case, the Burner would have to ask the List Configurer to update the lists, so the Burner can burn the tokens, and then the List Configurer should update the lists again. However, in that case, you're risking that the blocked user manages to transfer their funds while performing these operations.\n\n### Recommended Mitigation Steps\n\nOrganize the logic of the function better. For example, you can make the 2nd if to be:\n`if (from != address(0) && to != address(0))`. That way, we'll not enter the `if` when burning tokens, and we'll ",
+   "url": "https://github.com/code-423n4/2023-09-ondo-findings/issues/136"
+  }
+ ],
+ "notes": ""
+}

@@ -110,6 +110,69 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bench_import(args: argparse.Namespace) -> int:
+    """Create a benchmark case from a Code4rena contest's published findings report."""
+    import subprocess
+
+    from .bench.c4import import import_contest
+
+    with tempfile.TemporaryDirectory() as tmp:
+        url = f"https://github.com/code-423n4/{args.contest}-findings"
+        subprocess.run(
+            ["git", "clone", "--quiet", "--depth", "1", url, tmp + "/f"], check=True, timeout=300
+        )
+        case = import_contest(
+            Path(tmp) / "f" / "report.md",
+            case_id=f"c4-{args.contest}",
+            tier=args.tier,
+            subdir=args.subdir,
+        )
+    out = Path(args.out or f"benchmarks/c4/{args.contest}.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(case.model_dump_json(indent=1, exclude_none=True) + "\n")
+    high = sum(1 for f in case.findings if f.severity.value == "high")
+    print(f"{out}: {high} high, {len(case.findings) - high} medium, source {case.source}")
+    return 0
+
+
+def cmd_bench_check(args: argparse.Namespace) -> int:
+    """Intake and build every case in the sandbox (no AI), to curate a suite."""
+    from .bench.dataset import load_suite
+    from .intake import intake as do_intake
+
+    rows = []
+    for case, mdir in load_suite(Path(args.suite)):
+        ws = Path(tempfile.mkdtemp(prefix=f"check-{case.id}-"))
+        row = {"case": case.id}
+        try:
+            info = do_intake(case.resolved_source(mdir), ws, scope=case.scope, subdir=case.subdir)
+            row.update(framework=info.framework, files=len(info.in_scope), nsloc=info.nsloc)
+            build = compile_project(make_sandbox(Path(info.root)))
+            row["build"] = "ok" if build.ok else "failed: " + build.tail(300).replace("\n", " ")
+        except Exception as e:
+            row["build"] = f"intake failed: {e}"[:300]
+        rows.append(row)
+        print(json.dumps(row), flush=True)
+    return 0 if all(r.get("build") == "ok" for r in rows) else 1
+
+
+def cmd_bench_run(args: argparse.Namespace) -> int:
+    import logging
+
+    from .bench.dataset import load_suite
+    from .bench.runner import run_suite
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    cases = load_suite(Path(args.suite))
+    if args.cases:
+        wanted = set(args.cases)
+        cases = [(c, d) for c, d in cases if c.id in wanted]
+    out = Path(args.out or f"bench-results/{Path(args.suite).name}-{args.tier or 'case'}")
+    summary = run_suite(cases, out, tier_name=args.tier, judge=args.judge)
+    print((out / "summary.md").read_text())
+    return 0 if summary["aggregate"]["cases_failed"] == 0 else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agile", description="Agile Security audit engine")
     sub = p.add_subparsers(dest="command", required=True)
@@ -141,6 +204,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--scope", nargs="*")
     sp.add_argument("--job-dir", help="job folder; re-running with the same folder resumes")
     sp.set_defaults(func=cmd_audit)
+
+    bench = sub.add_parser("bench", help="benchmark the pipeline").add_subparsers(
+        dest="bench_command", required=True
+    )
+    sp = bench.add_parser("import-c4", help="make a case from a Code4rena findings report")
+    sp.add_argument("contest", help="contest slug, e.g. 2024-01-curves")
+    sp.add_argument("--tier", default="standard")
+    sp.add_argument("--subdir", help="project folder inside the contest repo")
+    sp.add_argument("--out")
+    sp.set_defaults(func=cmd_bench_import)
+
+    sp = bench.add_parser("check", help="intake and build each case without AI")
+    sp.add_argument("suite")
+    sp.set_defaults(func=cmd_bench_check)
+
+    sp = bench.add_parser("run", help="audit every case and score the results")
+    sp.add_argument("suite", help="suite folder (e.g. benchmarks/c4) or one manifest")
+    sp.add_argument("--tier", help="override each case's tier")
+    sp.add_argument("--cases", nargs="*", help="only these case ids")
+    sp.add_argument("--judge", choices=["llm", "heuristic"], default="llm")
+    sp.add_argument("--out", help="results folder (re-running resumes)")
+    sp.set_defaults(func=cmd_bench_run)
     return p
 
 

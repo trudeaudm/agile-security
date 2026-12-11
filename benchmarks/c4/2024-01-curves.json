@@ -1,0 +1,369 @@
+{
+ "id": "c4-2024-01-curves",
+ "source": "https://github.com/code-423n4/2024-01-curves@79605f9208cc689e2e02b70f0f414397d6a51a51",
+ "scope": [
+  "contracts/Curves.sol",
+  "contracts/CurvesERC20.sol",
+  "contracts/CurvesERC20Factory.sol",
+  "contracts/FeeSplitter.sol",
+  "contracts/Security.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-01-curves-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Whitelisted accounts can be forcefully DoSed from buying `curveTokens` during the presale",
+   "locations": [
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 328,
+     "end_line": 336
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 276,
+     "end_line": 279
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 404,
+     "end_line": 420
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 263,
+     "end_line": 280
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 296,
+     "end_line": 299
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 302,
+     "end_line": 311
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 313,
+     "end_line": 325
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 282,
+     "end_line": 293
+    }
+   ],
+   "description": "Whitelisted accounts can be DoSed from buying `curveTokens` during the presale by a malicious party, as a result, the user who owns the whitelisted account will be forced to miss the presale and it will be able to acquire the `curveTokens` only during the open sale using a different account.\n\n### Proof of Concept\n\nWhen a whitelised account purchases `curveTokens` during the presale, the user calls the `Curves::buyCurvesTokenWhitelisted() function`, internally, this function verifies the provided proof and if valid, calls the `Curves::_buyCurvesToken() function` where if the account is purchasing `curveTokens` of the `curveTokenSubject` for the first time (which it does, because its his first purchase during a presale), it calls the `Curves::_addOwnedCurvesTokenSubject() function`, and in this function, it will load all the `curveTokens` owned by the account `ownedCurvesTokenSubjects`, then it will iterate over this array, if the address of the `curvesTokenSubject` is already in the user's array (which is not, because the account is buying `curveTokens` of this `curvesTokenSubject` for the first time), the function just returns, if the `curvesTokenSubject` is not in the array, then the `curvesTokenSubject` is added to the array.\n\n**One of the problems** that causes malicious parties to DoS whitelisted accounts from buying during a presale it is the fact that the `ownedCurvesTokenSubjects` is loaded from storage, and the variable that is iterated on the for loop inside the `Cur",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/1068"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "Unrestricted claiming of fees due to missing balance updates in `FeeSplitter`",
+   "locations": [
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 96,
+     "end_line": 96
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 218,
+     "end_line": 218
+    },
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 63,
+     "end_line": 87
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 296,
+     "end_line": 296
+    },
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 80,
+     "end_line": 80
+    },
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 67,
+     "end_line": 67
+    },
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 63,
+     "end_line": 88
+    }
+   ],
+   "description": "The `FeeSplitter` contract is designed to distribute fees among token holders. It employs an accumulator pattern to distribute rewards over time among users who do not sell or withdraw their tokens as ERC20s. This pattern works by maintaining an accumulator representing the cumulative total of the reward rate over time, and updating it for each user every time their balance changes.\n\nHowever, the current implementation does not update the accumulator associated with each user during token transfers, deposits, or withdrawals. The `onBalanceChange()` function, which is responsible for updating the accumulator following changes in a user's balance, is exclusively called from `Curves._transferFees()`, which is only called during buy and sell transactions.\n\nThis oversight can be easily exploited to drain the `FeeSplitter` contract of its fees. An attacker could repeatedly transfer the same tokens to new accounts and claim fees every time. This is possible because `data.userFeeOffset[account]` will be zero for every new account they transfer to, while the claimable rewards are calculated using the current balance returned by the Curves contract.\n\nSince there is no limit to the amount of rewards that may accumulate in the `FeeSplitter` contract, this can be considered loss of matured yield and is hence classified as high severity.\n\n### Proof of Concept\n\nConsider the following scenario:\n\n1. Alice buys any amount of curve tokens.\n2. Alice transfers her tokens to a new account, Account",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/247"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "Attack to make `CurveSubject` to be a `HoneyPot`",
+   "locations": [
+    {
+     "file": "Curves.sol"
+    },
+    {
+     "file": "EvilReferralFeeReceiver.sol"
+    },
+    {
+     "file": "Ownable.sol"
+    },
+    {
+     "file": "SafeTransferLib.sol"
+    }
+   ],
+   "description": "Any `CurveSubjects` clould be turned to a `HoneyPot` by the creator of `CurveSubject`, which causes that users can only buy but can't sell the curve tokens any more. Then malicious creators can sell their own tokens at a high price to make profit.\n\n### Proof of Concept\n\n1. First, please pay attention on L241 of `Curves._transferFees()` function: we can see the `referralFeeDestination` is  always be called even when `referralFee` is 0, and if the call fails the whole transaction would revert.\n\n2. And, we also find the  `referralFeeDestination` could be set and updated by creator of `CurveSubject` at any time.\n\nBy exploiting the above two facts, we can design the following malicious `EvilReferralFeeReceiver` contract. Once it was set as `ReferralFeeDestination`, the `HoneyPot` mode is enabled, users can only buy but can't sell the related curve tokens any more.\n\nThe full coded PoC:\n\nThe test logs:\n\n### Recommended Mitigation Steps\n\nSolady's `forceSafeTransferETH()` seems suitable for this case:\n\n**andresaiello (Curves) confirmed**\n\n**alcueca (Judge) commented:**\n > Keeping as High because with this the DAO controlling the platform would have to do an enormous effort to keep scammers out.\n\n***",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/172"
+  },
+  {
+   "id": "H-04",
+   "severity": "high",
+   "title": "Unauthorized Access to `setCurves` Function",
+   "locations": [
+    {
+     "file": "FeeSplitter.sol"
+    },
+    {
+     "file": "FakeCurves.sol"
+    },
+    {
+     "file": "Security.sol"
+    }
+   ],
+   "description": "The `FeeSplitter.sol` contract, which is responsible for fee distribution and claiming, contains a significant security vulnerability related to the `setCurves` function. This function allows updating the reference to the `Curves` contract. However, as it currently stands, any user, including a malicious actor, can call `setCurves`. This vulnerability can be exploited to redirect the contract's reference to a fake or malicious `Curves` contract (`FakeCurves.sol`), enabling manipulation of critical calculations used in fee distribution.\n\nThe exploit allows an attacker to set arbitrary values for `curvesTokenBalance` and `curvesTokenSupply` in the fake `Curves` contract. By manipulating these values, the attacker can falsely inflate their claimable fees, leading to unauthorized profit at the expense of legitimate token holders.\n\n### Proof of Concept\n\n**Steps:**\n\n1. Deploy the `FeeSplitter` and `FakeCurves` contracts.\n2. As an attacker, call `setCurves` on `FeeSplitter` to update the `curves` reference to the deployed `FakeCurves` contract.\n3. Manipulate `curvesTokenBalance` and `curvesTokenSupply` in `FakeCurves` to create false balances and supplies.\n4. Call `getClaimableFees` in `FeeSplitter` to calculate inflated claimable fees based on the manipulated values.\n5. Observe that the attacker is able to claim fees that they are not entitled to.\n\n**Code:**\n\n### Recommended Mitigation Steps\n\nTo mitigate this vulnerability, the `setCurves` function in `FeeSplitter.sol` should be re",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/4"
+  },
+  {
+   "id": "H-05",
+   "severity": "high",
+   "title": "Malformed equate statement",
+   "locations": [
+    {
+     "file": "contracts/Security.sol",
+     "start_line": 8,
+     "end_line": 9
+    },
+    {
+     "file": "contracts/Security.sol",
+     "start_line": 13,
+     "end_line": 14
+    }
+   ],
+   "description": "*Note: This finding was reported via the winning Automated Findings report. It was declared out of scope for the audit, but is being included here for completeness.*\n\n### Lines of code\n\n8, 13\n\n### Vulnerability details\n\nUsing the provided modifier `onlyOwner` for function access control without a proper enforcement mechanism like `require` or `revert` is a dire mistake because it fails to restrict access as intended. The modifier merely evaluates a condition (`msg.sender == owner`) without any action taken based on the result. This means any user, regardless of whether they are the owner, can execute functions that are supposed to be restricted to the owner, potentially leading to unauthorized actions, such as withdrawing funds or altering critical contract settings.\n\n### Recommended Mitigation\n\nTo fix this, the modifier should enforce the ownership check using a `require` statement:\n\nWith this correction, the modifier effectively ensures that only the account designated as `owner` can access the function. If a non-owner attempts to call the function, the transaction is reverted, maintaining the intended access control and contract integrity.\n\n**andresaiello (Curves) confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/17"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Protocol and referral fee would be permanently stuck in the Curves contract when selling a token",
+   "locations": [
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 231,
+     "end_line": 231
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 231,
+     "end_line": 250
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 240,
+     "end_line": 240
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 230,
+     "end_line": 230
+    }
+   ],
+   "description": "During the sale of a token `Curves._transferFee` subtracts all the fees from the selling price and transfers the remaining to the seller here.\n\nHowever, the `protocolFee` taken away is not transferred to the `protocolFeeDestination` in the remainder of the `_transferFee` function here. It stays back in the contract with no other of way of retrieval.\n\nFurthermore, `referralFee` is taken away without checking if a referral address actually exists. In the event that there is no referral defined, the third transfer is never executed here. This leaves the referral fee in the contract, again no retrieval mechanism.\n\n### Recommended Mitigation Steps\n\nThe `buyValue` (here) variable already has the logic for jointly handling the protocol and referral fee. It can be given a more generic name, and be transferred to the `protocolDestination` for both buying and selling transactions.\n\n**alcueca (Judge) decreased severity to Medium**\n\n**andresaiello (Curves) acknowledged**\n\n***",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/1294"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Theft of holder fees when `holderFeePercent` was positive and is set to zero",
+   "locations": [
+    {
+     "file": "Test.sol"
+    },
+    {
+     "file": "Curves.sol"
+    },
+    {
+     "file": "CurvesERC20Factory.sol"
+    },
+    {
+     "file": "FeeSplitter.sol"
+    },
+    {
+     "file": "CurvesERC20.sol"
+    }
+   ],
+   "description": "In the Curves protocol, a holder fee is imposed on all buy and sell transactions. This fee is distributed among share holders via the `FeeSplitter` contract, incentivizing long-term holding over frequent trading. The `_transferFees()` function plays a crucial role in this process by transferring the holder fee to `FeeSplitter`.\n\nThis code ensures that `onBalanceChange()` and `addFees()` are called only when `holdersFeePercent` is non-zero, deeming `FeeSplitter` unnecessary otherwise.\n\nA critical vulnerability arises when the `holderFeePercent`, initially set to a positive value, is later changed to zero. In this case, previously collected holder fees remain in the `FeeSplitter`, awaiting distribution. The absence of `onBalanceChange()` calls in such scenarios allows new shareholders to unjustly claim these fees, leading to a potential theft of funds.\n\n### Impact\n\nWhen the holder fee is reduced from a positive value to zero, new shareholders can exploit this to illicitly claim holder fees from `FeeSplitter`. This theft is not only limited to these new shareholders but can also be perpetuated across multiple addresses, progressively draining the `FeeSplitter` of its ETH reserves.\n\n### Proof of Concept\n\nThe PoC can be executed in a standard Foundry environment for the Curves project. The test is conducted using the command `forge test --match-test testSetHolderFeeZero`.\n\nThe test mimics an attack where a new shareholder exploits the system to claim holder fees that rightfully be",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/895"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "If a user sets their curve token symbol as the default one plus the next token counter instance it will render the whole default naming functionality obsolete",
+   "locations": [
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 338,
+     "end_line": 362
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 47,
+     "end_line": 47
+    }
+   ],
+   "description": "If a malicious user or just an unbeknownst one decides to name/set their curve token symbol as \"CURVE N\" \"N\" can/will be substituted to whatever the next number is in the `_curvesTokenCounter` it can render the whole default naming functionality in the protocol useless as it will be DoS'd indefinitely.\n\n### Proof of Concept\n\nWhen a user decides to call the `buyCurvesTokenWithName` without specifying the name/symbol of their token and/or their token hasn't been deployed and exists without a name/symbol and calls `mint()`, `withdraw()` etc. without setting the name/symbol they will be assigned a default one.\n\nThe default name/symbol will be assigned using the following lines of code:\n\n      // If the token's symbol is CURVES, append a counter value\n            if (keccak256(bytes(symbol)) == keccak256(bytes(DEFAULT_SYMBOL))) {\n                _curvesTokenCounter += 1;\n                name = string(abi.encodePacked(name, \" \", Strings.toString(_curvesTokenCounter)));\n                symbol = string(abi.encodePacked(symbol, Strings.toString(_curvesTokenCounter)));\n            }\n\n            if (symbolToSubject[symbol] != address(0)) revert InvalidERC20Metadata();\n\nSince two exact symbols can't coexist in the Curves ecosystem, due to symbol checks (as shown in if the if-clause above) a malicious user can decide to set their token symbol as \"CURVES N\" -> substituting the N with whatever the next number is in the `_curvesTokenCounter`.\n\nExample if currently `_curvesTokenCounter` = 4,",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/647"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "Withdrawing with amount `= 0` will forcefully set name and symbol to default and disable some functions for token subject",
+   "locations": [],
+   "description": "- Name and symbol is forcefully set to default value before the token subject can do anything.\n- Disable functions `mint`, `setNameAndSymbol` and `buyCurvesTokenWithName` for token subject\n\n### Proof of Concept\n\nFunction `withdraw` is used by contract `Curves` to allow users to withdraw tokens to external ERC20 tokens. The function is currently implemented as:\n\nThe function will check if `externalToken == address(0)`, if so, they will deploy the token. This part of code stays behind the condition `if (amount > curvesTokenBalance[curvesTokenSubject][msg.sender]) revert InsufficientBalance()`.\n\nThe problem is, the function does not check if the withdraw amount is `0`. If withdraw is called with amount `= 0`, then the token is deployed with default name and symbol before token subject can do anything. The token once deployed cannot be redeployed and the name and symbol stays there forever. Also, since the token is already deployed, function mint, `setNameAndSymbol` and `buyCurvesTokenWithName` will all revert when the token subject call them.\n\nBelow is a POC for the above issue, save them to file `test/curves-erc20.WithdrawFrontrun.ts` and run it using command: `npx hardhat test test/curves-erc20.WithdrawFrontrun.ts`.\n\n### Recommended Mitigation Steps\n\nI recommend you forbid calling function withdraw with amount `= 0`.\n\n**andresaiello (Curves) acknowledged**\n\n***",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/608"
+  },
+  {
+   "id": "M-05",
+   "severity": "medium",
+   "title": "Stuck rewards in `FeeSplitter` contract",
+   "locations": [
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 89,
+     "end_line": 94
+    }
+   ],
+   "description": "Curves protocol incentivize users to buy subjects and hold it for a prolonged time to receive high rewards, and the claimable rewards amount entitled for each user is calculated based on the user subject balance times the difference between the subject `cumulativeFeePerToken` and the user's `userFeeOffset` of that subject, where the user's `userFeeOffset` is updated whenever he buys or sells that specific subject:\n\n          \n\nThe `cumulativeFeePerToken` is updated by an increment of `msg.value / PRECISION`, where `msg.value` represents the `holdersFee` amount that is deducted from each selling/purchase price of each subject token, and this value is accumulated to be claimed later by that subject holders (via `FeeSplitter.addFees` function):\n\n    \n\nBut there's an issue with this implementation:\n\n- **There will be always a locked amount** in the contract equals to the latest subject's `cumulativeFeePerToken`, and this amount will be stuck and not utilized as there's no way to withdraw them from the splitter contract (no withdraw function to rescue any stuck funds in excess of the contracts's needs).\n- These stuck accrued rewards will never be fully claimed as well and will be increasing with each purchase or selling of that subject, because users will be able to claim rewards based on their subject balance times the difference between the subject `cumulativeFeePerToken` and the user's `userFeeOffset` of that subject only.\n\nThis issue is presented in the PoC section below, wher",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/403"
+  },
+  {
+   "id": "M-06",
+   "severity": "medium",
+   "title": "A subject creator within a single block can claim holder fees without holding due to unprotected reentrancy path",
+   "locations": [
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 236,
+     "end_line": 241
+    },
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 80,
+     "end_line": 80
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 211,
+     "end_line": 211
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 282,
+     "end_line": 282
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 236,
+     "end_line": 236
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 465,
+     "end_line": 465
+    }
+   ],
+   "description": "A subject creater can keep on claiming holder fees on every buy and sell transaction even when he doesn't hold the balance. This claiming of holder fees without holding is possible due to a combination of reentrancy and usage of `call` instead of `transfer` while transferring the subject fees.\n\nA subject can perform this attack by:\n\n1. Buy some curves initially.\n2. mint and lock them in curves. The external minted tokens can be used on bridges or AMMs.\n3. Now, when someone buys/sells, subject fee is transferred on \\_transferFees call.\n4. Using this external call, the subject when receiving the ether, can withdraw tokens from bridge/AMM and then burn those tokens to get the curves. Then use those curves updated balance, to claim the updated holder fees. Then lock those curves again and mint external tokens, then lock them on Bridge/AMM.\n5. For attacker to claim this holder fees unethically, only once every two transactions of buy and sell. Because, the holder fee is updated after sending the subject fees. So previous update of the holders fees can be claimed only next time someone buys/sells.\n\n### Proof of Concept\n\nFor readable POC see below, but for full foundry setup of the poc test, copy and paste this gist to `test/Test.sol` directory and run `forge t --mt  test_Attack_POC -vvvv`:\n\n### Tools Used\n\nForge testing.\n\n### Recommended Mitigation Steps\n\nSince this attack is possible for both subjects and referrers, mitigate as recommended below. Use `transfer`, instead of `call` ",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/386"
+  },
+  {
+   "id": "M-07",
+   "severity": "medium",
+   "title": "Selling will be bricked if all other tokens are withdrawn to ERC20 token",
+   "locations": [
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 90,
+     "end_line": 90
+    },
+    {
+     "file": "contracts/FeeSplitter.sol",
+     "start_line": 43,
+     "end_line": 46
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 248,
+     "end_line": 248
+    }
+   ],
+   "description": "`FeeSplitter.addFees()` reverts if the `totalSupply` of the token is `0`. The total supply is calculated via the formula below:\n\nConsider the following scenario:\n\n1. Alice buys 1 Curve token to initiate herself as a token subject and withdraws her token to ERC20.\n2. Bob buys 1 Curve token.\n3. Charlie buys 10 Curve tokens and immediately withdraws all of them to the ERC20 contract.\n4. Bob tries to sell 1 Curve token but is not able to because all other tokens are ERC20.\n\nBob's transaction will revert because `FeeSplitter.totalSupply()` will return `0`.\n\n### Proof of Concept\n\n### Recommended Mitigation Steps\n\nCheck if the Curve contract balance matches the total supply, and if so, send the holder fee to the protocol.\n\nAlternatively, you can call `_transferFees` prior to updating token balances and supply, but this will require reentrancy guards as well as other adjustments to the fee calculations.\n\n**andresaiello (Curves) confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/378"
+  },
+  {
+   "id": "M-08",
+   "severity": "medium",
+   "title": "Single token purchase restriction on curve creation enables sniping",
+   "locations": [
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 180,
+     "end_line": 180
+    }
+   ],
+   "description": "The `getPrice()` function in the `Curves` contract is used to calculate the price of tokens when buying or selling. However, due to the order of arguments in the `sum2` calculation within this function, subjects are restricted to buying only one token when initializing their curve.\n\nThe issue arises from the expression `(supply - 1 + amount)`, which reverts when `supply` is greater than 1. However, if the expression was `(supply + amount - 1)`, this issue would not occur. This restriction limits the functionality of the contract and makes it vulnerable to sniping on initialization and first-purchase frontrunning. This issue has spawned a small industry around friend.tech, with different companies offering sniping bots that can make instant automatic first purchases for accounts associated with a sizeable social media presence.\n\nAlthough, the issue can be mitigated in the Curves implementation by the curve subject opening a presale, it is still present for curves initialized without presale.\n\n### Proof of Concept\n\n1. A user with a large social media following wants to initialize a curve and buy the first 10 tokens for future use, possibly for an airdrop to her followers.\n2. She does not want to create a presale and instead initializes the curve directly via `buyCurvesToken()`.\n3. As soon as the curve is initialized, automated sniping bots start buying large numbers of tokens.\n4. She is now forced to purchase the tokens at a much higher price and may incur losses from bots real",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/243"
+  },
+  {
+   "id": "M-09",
+   "severity": "medium",
+   "title": "`Curves::_buyCurvesToken()`, Excess of Eth received is not refunded back to the user.",
+   "locations": [
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 211,
+     "end_line": 216
+    },
+    {
+     "file": "contracts/Curves.sol",
+     "start_line": 263,
+     "end_line": 280
+    }
+   ],
+   "description": "In the `buyCurvesToken()`, the logic check for the `msg.value` to be greater than `price + fees`. This is fine, since if the price moves after the estimates was provided to the user, the above validation checks if the funds received are sufficient to proceed with the transaction.\n\nBut, at the same time, it is equally important to refund any excess eth received which is not being done.\n\n### Proof of Concept\n\nRefer to the below code where the validation ensures that `msg.value` is not less than `price + total` fee.\n\n       if (msg.value < price + totalFee) revert InsufficientPayment();\n\nBut, incase any additional funds were received, the same should be returned back to the caller.\n\n### Recommended Mitigation Steps\n\n`uint256 excess = msg.value -  (price + totalFee)`;\nif excess `> 0`,\nrefund the amount back to the caller.\n\n**andresaiello (Curves) confirmed, but disagreed with severity and commented:**\n > Valid but not high severity. Friend tech does not refund in fact.\n\n**alcueca (Judge) decreased severity to Medium**\n\n***",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/48"
+  },
+  {
+   "id": "M-10",
+   "severity": "medium",
+   "title": "`onBalanceChange` causes previously unclaimed rewards to be cleared",
+   "locations": [
+    {
+     "file": "FeeSplitter.sol"
+    }
+   ],
+   "description": "`onBalanceChange` does not help to claim the previous rewards, but directly resets `userFeeOffset`, causing the user's unclaimed rewards to be cleared.\n\n### Proof of Concept\n\nThe above POC shows that when a user purchases the same token twice, the first reward is cleared.\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\n`onBalanceChange` should claim the previous rewards, and then resets `userFeeOffset`:\n\n**andresaiello (Curves) confirmed**\n\n**alcueca (Judge) decreased severity to Medium and commented:**\n > Loss of fees or rewards is Medium.\n\n***",
+   "url": "https://github.com/code-423n4/2024-01-curves-findings/issues/39"
+  }
+ ],
+ "notes": ""
+}

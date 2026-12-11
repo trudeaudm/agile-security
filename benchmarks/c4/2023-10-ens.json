@@ -1,0 +1,41 @@
+{
+ "id": "c4-2023-10-ens",
+ "source": "https://github.com/code-423n4/2023-10-ens@ae8aea85f1b0f4965d62037946407499144184a3",
+ "scope": [
+  "contracts/ERC20MultiDelegate.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2023-10-ens-findings",
+ "findings": [
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "Some tokens enable the direct draining of all approved `ERC20Votes` tokens",
+   "locations": [
+    {
+     "file": "contracts/ERC20MultiDelegate.sol",
+     "start_line": 148,
+     "end_line": 148
+    },
+    {
+     "file": "contracts/ERC20MultiDelegate.sol",
+     "start_line": 160,
+     "end_line": 160
+    },
+    {
+     "file": "contracts/ERC20MultiDelegate.sol",
+     "start_line": 170,
+     "end_line": 170
+    },
+    {
+     "file": "contracts/ERC20MultiDelegate.sol",
+     "start_line": 101,
+     "end_line": 115
+    }
+   ],
+   "description": "### Lines of code\n\n<br>\n<br>\n<br>\n\n### Vulnerability details\n\nThere's an appropriately invalidated finding found by the bots during the bot race about the unsafe use of `transferFrom` on non-standard ERC20 tokens. The finding is mostly invalid because, here, we're using `ERC20Votes` tokens, not `ERC20` ones; hence the mentioned tokens like USDT aren't good arguments.\n\nI would like to argue, however, that the recommendation that would've been true here would be to wrap the `transferFrom` calls in a `require` statement, as the `transferFrom` functions used in `ERC20Votes` are still from the inherited `ERC20` interface and therefore could be returning a boolean (`transferFrom(address from, address to, uint256 amount) returns bool`, see OpenZeppelin's implementation), instead of reverting, depending on the existence of such an `ERC20Votes` token. The assumption of an `ERC20Votes` token returning `true` or `false` instead of reverting will be used in this argumentation and be considered a possibility; especially since the list of potential `ERC20Votes token`s used by this contract isn't specified (`ENSToken` isn't enforced). Also, see these posts from the Discord channel:\n\n> Question by J4X — Hey @nickjohnson, are we correct to assume that this will only be deployed on ethereum?\n> \n> Answer by nickjohnson — By us, yes, but consider the goal of the audit to be against any wrapped erc20votes token, not just `$`ens.\n\n**About this finding:**\n\nThis finding is the second one in a series",
+   "url": "https://github.com/code-423n4/2023-10-ens-findings/issues/91"
+  }
+ ],
+ "notes": ""
+}

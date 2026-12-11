@@ -1,0 +1,27 @@
+{
+ "id": "c4-2024-03-gitcoin",
+ "source": "https://github.com/code-423n4/2024-03-gitcoin@6529b351cd72a858541f60c52f0e5ad0fb6f1b16",
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-03-gitcoin-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "`userTotalStaked` invariant will be broken due to vulnerable implementations in `release()`",
+   "locations": [
+    {
+     "file": "id-staking-v2/contracts/IdentityStaking.sol",
+     "start_line": 562,
+     "end_line": 563
+    }
+   ],
+   "description": "`userTotalStaked` invariant will be broken due to vulnerable implementations in `release()`. Users might lose funds due to underflow errors in withdraw methods.\n\n### Proof of Concept\n\nAccording to the readme, `userTotalStaked` invariant should always hold true:\n\n`userTotalStaked[address] = selfStakes[address].amount + sum(communityStakes[address][x].amount for all x staked on by this address)`\n\nHowever, this can be broken in `release()` flow due to `userTotalStaked` is not updated together with `selfStakes[address].amount` or `communityStakes[address][x].amount`.\n\nhttps://github.com/code-423n4/2024-03-gitcoin/blob/6529b351cd72a858541f60c52f0e5ad0fb6f1b16/id-staking-v2/contracts/IdentityStaking.sol#L562-L563\n\nFor comparison, in other flows such as staking, withdrawing and slashing, `userTotalStaked` is always updated in sync with `selfStakes`/`communityStakes`.\n\nPOC:\n\n1. Alice `selfStakes()` 100000 ether and `communityStakes()` 100000 at round 1.\n2. Alice's `selfStake` and `communityStake` are slashed by 80% each.\n3. Alice appealed and was released the full slashed amount. Alice's staked balance is restored to 100000 ether each. But `userTotalStaked` is not restored.\n4. Alice's unlocked but cannot withdraw the 100000x2 ether balance due to underflow. She can only withdraw 20000x2 ether.\n\nSee test below:\n\nIn `id-staking-v2/test/IdentityStaking.ts`, first add `import { PANIC_CODES} from \"@nomicfoundation/hardhat-chai-matchers/panic\";`. \n\nThen copy this test inside `describe(\"sla",
+   "url": "https://github.com/code-423n4/2024-03-gitcoin-findings/issues/9"
+  }
+ ],
+ "notes": "",
+ "subdir": "id-staking-v2",
+ "scope": [
+  "contracts/IdentityStaking.sol"
+ ]
+}

@@ -85,11 +85,14 @@ class Pipeline:
         llm: LLM | None = None,
         sandbox_factory: Callable[[Path], Sandbox] = make_sandbox,
         keep_scratch: bool = False,
+        subdir: str | None = None,
     ):
         self.source, self.tier, self.scope = source, tier, scope
         self.job_dir = Path(job_dir).resolve()
         self.state_dir = self.job_dir / "state"
-        self.workspace = self.job_dir / "workspace"
+        self.repo_dir = self.job_dir / "workspace"
+        self.subdir = subdir
+        self.workspace = self.repo_dir / subdir if subdir else self.repo_dir
         self.scratch = self.job_dir / "scratch"
         self.sandbox_factory = sandbox_factory
         self.keep_scratch = keep_scratch
@@ -153,7 +156,7 @@ class Pipeline:
         saved = self._load("intake")
         if saved and self.workspace.exists():
             return ProjectInfo.model_validate(saved)
-        info = intake(self.source, self.workspace, scope=self.scope)
+        info = intake(self.source, self.repo_dir, scope=self.scope, subdir=self.subdir)
         check_tier(info, self.tier)
         self._save("intake", info.model_dump())
         return info

@@ -1,0 +1,477 @@
+{
+ "id": "c4-2023-10-wildcat",
+ "source": "https://github.com/code-423n4/2023-10-wildcat@1f4422eb6ce844622a29cac6300472e3ab74705a",
+ "scope": [
+  "src/WildcatMarketController.sol",
+  "src/market/WildcatMarketBase.sol",
+  "src/WildcatMarketControllerFactory.sol",
+  "src/WildcatArchController.sol",
+  "src/market/WildcatMarketWithdrawals.sol",
+  "src/libraries/MathUtils.sol",
+  "src/libraries/SafeCastLib.sol",
+  "src/libraries/FeeMath.sol",
+  "src/market/WildcatMarketConfig.sol",
+  "src/libraries/StringQuery.sol",
+  "src/market/WildcatMarket.sol",
+  "src/libraries/MarketState.sol",
+  "src/WildcatSanctionsSentinel.sol",
+  "src/libraries/LibStoredInitCode.sol",
+  "src/libraries/FIFOQueue.sol",
+  "src/market/WildcatMarketToken.sol",
+  "src/libraries/Errors.sol",
+  "src/libraries/Withdrawal.sol",
+  "src/ReentrancyGuard.sol",
+  "src/WildcatSanctionsEscrow.sol",
+  "src/libraries/BoolUtils.sol",
+  "src/libraries/Chainalysis.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2023-10-wildcat-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "Borrowers can escape from paying half of the penalty fees by closing the market, and those remaining penalty fees will be covered by the lender who withdraws last",
+   "locations": [
+    {
+     "file": "src/libraries/FeeMath.sol",
+     "start_line": 168,
+     "end_line": 172
+    },
+    {
+     "file": "src/libraries/FeeMath.sol",
+     "start_line": 89,
+     "end_line": 89
+    },
+    {
+     "file": "src/market/WildcatMarket.sol",
+     "start_line": 142,
+     "end_line": 142
+    }
+   ],
+   "description": "### Lines of code\n\n### Vulnerability details\n\nTo explain this issue, I will need to mention two things: the fee structure of the protocol and how closing a market works. Let's start with the fees.\n\nLenders earn interest with two different types of fees: Base interest and delinquency fee. The base interest depends on the annual interest rate of the market and it is paid by the borrower no matter what. On the other hand, the delinquency fee is a penalty fee and it is paid by the borrower if the reserves of the market drop below the required reserves amount.\n\nThe important part is how the penalty fees are calculated and I'll be focusing on penalty fees at the moment. Every market has a delinquency grace period, which is a period that is not penalized. If a market is delinquent but the grace period is not passed yet, there is no penalty fee. After the grace period is passed, the penalty fee is applied.\n\nThe most crucial part starts now. The penalty fee does not become `0` immediately after the delinquency is cured. The penalty fee is still being applied, even after the delinquency is cured, until the grace tracker counts down to zero.\n\nAn example from the protocol gitbook/borrowers section is: *\"Note: this means that if a markets grace period is 3 days, and it takes 5 days to cure delinquency, this means that* ***4*** *days of penalty APR are paid.\"*\n\nHere, you can find the code snippet of penalty fee calculation.\n\nNow, let's check how to close a market. Here is the `closeMarket(",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/506"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "`codehash` check in factory contracts does not account for non-empty addresses",
+   "locations": [
+    {
+     "file": "src/WildcatMarketControllerFactory.sol",
+     "start_line": 287,
+     "end_line": 296
+    },
+    {
+     "file": "src/WildcatMarketController.sol",
+     "start_line": 349,
+     "end_line": 353
+    },
+    {
+     "file": "src/WildcatSanctionsSentinel.sol",
+     "start_line": 104,
+     "end_line": 106
+    },
+    {
+     "file": "src/WildcatMarketControllerFactory.sol",
+     "start_line": 342,
+     "end_line": 347
+    },
+    {
+     "file": "src/WildcatMarketController.sol",
+     "start_line": 221,
+     "end_line": 228
+    },
+    {
+     "file": "src/WildcatSanctionsSentinel.sol",
+     "start_line": 61,
+     "end_line": 85
+    },
+    {
+     "file": "src/market/WildcatMarketConfig.sol",
+     "start_line": 74,
+     "end_line": 81
+    },
+    {
+     "file": "src/market/WildcatMarketWithdrawals.sol",
+     "start_line": 123,
+     "end_line": 188
+    }
+   ],
+   "description": "In `WildcatMarketControllerFactory.sol`, registered borrowers can call `deployController()` to deploy a `WildcatMarketController` contract for themselves.\n\nThe function checks if the `codehash` of the controller address is `bytes32(0)` to determine if the controller has already been deployed:\n\nWildcatMarketControllerFactory.sol#L287-L296\n\nThis same check is also used in `deployMarket()`, which is called by borrowers to deploy markets:\n\nWildcatMarketController.sol#L349-L353\n\nThis check also exists in `createEscrow()`, which is called by markets to deploy an escrow contract whenever a sanctioned lender gets blocked:\n\nWildcatSanctionsSentinel.sol#L104-L106\n\nHowever, this `<address>.codehash != bytes32(0)` check is insufficient to determine if an address has existing code. According to EIP-1052, addresses without code only return a `0x0` codehash when they are **empty**:\n\n> In case the account does not exist or is empty (as defined by EIP-161) `0` is pushed to the stack.\n>\n> In case the account does not have code the keccak256 hash of empty data (i.e. `c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470`) is pushed to the stack.\n\nAs seen from above, addresses without code can also return `keccak256(\"\")` as its `codehash` if it is non-empty. EIP-161 states that an address must have a zero ETH balance for it to be empty:\n\n> An account is considered *empty* when it has **no code** and **zero nonce** and **zero balance**.\n\nAs such, if anyone transfers 1 wei to an address",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/491"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "Borrower has no way to update `maxTotalSupply` of `market` or close market.",
+   "locations": [
+    {
+     "file": "src/market/WildcatMarketConfig.sol",
+     "start_line": 134,
+     "end_line": 144
+    },
+    {
+     "file": "src/market/WildcatMarket.sol",
+     "start_line": 142,
+     "end_line": 161
+    },
+    {
+     "file": "src/WildcatMarketController.sol"
+    }
+   ],
+   "description": "Without the ability to update `maxTotalSupply`, `borrower` has no way to raise more assets in a specific market. Even worse, `borrower` has to pay extra interest for unused assets all the time because `borrower` has no way to reduce the max total supply of the market.\n\nSimilarly, `borrower` has to pay extra interest to the no-longer-used market all the time because there is no way to close it.\n\n### Proof of Concept\n\nThere are access controls on functions `setMaxTotalSupply()` and `closeMarket()`, and only `WildcatMarketController` is allowed to access them; however, there is not a function in `WildcatMarketController` allowing the `borrower` to access them.\n\n### Recommended Mitigation Steps\n\nAdd `setMaxTotalSupply()` and `closeMarket()` in `WildcatMarketController` to allow the `borrower` access these functions:\n\n### Assessed type\n\nAccess Control\n\n**laurenceday (Wildcat) commented:**\n > Mitigated here and here.\n>\n > Lodging a protest against the High Risk decision, however:\n> \n> - Markets could still *effectively* be closed by all lenders redeeming their market tokens; the borrower handling these repayments ad hoc and the borrower removing all lenders from the appropriate controller to prevent future deposits. No funds are at risk here.\n> - The inability to increase or decrease the capacity from the controller - which can lead to more interest accruing to a lender that refuses to withdraw - is not a matter of funds being \"lost\" but rather a grieving.\n> \n> In either case, asse",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/431"
+  },
+  {
+   "id": "H-04",
+   "severity": "high",
+   "title": "When `withdrawalBatchDuration` is set to zero lenders can withdraw more then allocated to a batch",
+   "locations": [
+    {
+     "file": "src/market/WildcatMarketWithdrawals.sol",
+     "start_line": 137,
+     "end_line": 137
+    },
+    {
+     "file": "src/market/WildcatMarketWithdrawals.sol",
+     "start_line": 77,
+     "end_line": 77
+    }
+   ],
+   "description": "### Lines of code\n\n<br>\n\n### Vulnerability details\n\nThe Wildcat protocol utilizes a withdrawal cycle where lenders call   `queueWithdrawals` which then goes through a set amount of time (withdrawal duration period) before a withdrawal can be executed (if the protocol has enough funds to cover the withdrawal). Withdrawal requests that could not be fully honored at the end of their withdrawal cycle are batched together, marked as expired withdrawals, and added to the withdrawal queue. These batches are tracked using the time of expiry, and when assets are returned to a market with a non-zero withdrawal queue, assets are immediately routed to the unclaimed withdrawals pool and can subsequently be claimed by lenders with the oldest expired withdrawals first.\n\nThe `withdrawalBatchDuration` can be set to zero so lenders do not have to wait before being able to withdraw funds from the market; however, this can cause issues where lenders in a batch can withdraw more than their pro-rata share of the batch's paid assets.\n\nA lender calls `queueWithdrawal` first to initiate the withdrawal; this will place it in a batch respective to its expiry:\n\nNow once the `withdrawalBatchDuration` has passed, a lender can call `executeWithdrawal` to finalize the withdrawal. This will grab the batch and let the lender withdraw a percentage of the batch if the batch is not fully paid or all funds if it is fully paid.\n\nLet's look at how this percentage is determined: the `newTotalWithdrawn` function dete",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/410"
+  },
+  {
+   "id": "H-05",
+   "severity": "high",
+   "title": "Lenders can escape the blacklisting of their accounts because they can move their MarketTokens to different accounts and gain the `WithdrawOnly` Role on any account they want",
+   "locations": [
+    {
+     "file": "src/WildcatSanctionsSentinel.sol",
+     "start_line": 39,
+     "end_line": 43
+    },
+    {
+     "file": "src/market/WildcatMarketToken.sol",
+     "start_line": 36,
+     "end_line": 39
+    },
+    {
+     "file": "src/WildcatMarketController.sol",
+     "start_line": 182,
+     "end_line": 190
+    },
+    {
+     "file": "src/market/WildcatMarketConfig.sol",
+     "start_line": 112,
+     "end_line": 126
+    }
+   ],
+   "description": "Lenders can escape the sanctioning of their account in any market.\n\n### Proof of Concept\n\nBefore diving into the details of how the lenders can escape the sanctioning of their account, first, let's analyze how a lender can be excised from a Market:\n- When someone calls `nukeFromOrbit` within that market while flagged as sanctioned by the Chainanalysis oracle.\n- When the lender invokes `executeWithdrawal` while flagged as sanctioned by the Chainalysis oracle\n\nIn either of the two options, the execution flow calls the `Sentinel::isSanctioned()` function to verify if the account(lender) is sanctioned by the borrower of the market\n- By analyzing the `Sentinel::isSanctioned()` function, it can be noted that the lender's account must have been sanctioned in the Oracle first before the account is finally sanction in a Market.\n\n**WildcatSanctionsSentinel.sol**\n\nNow, based on the previous explanation, we know that the lender's account needs to be sanctioned in the Chainalysis Oracle before the `Sentinel::isSanctioned()` function is called.\n\nThis opens up the doors for lenders who realize that their account has been sanctioned in the Chainalysis Oracle to move their MarketTokens to different accounts before the lender's account is fully blocked in the Market. You may be wondering what's the point of transferring tokens to accounts that have not been granted any role in the Market, I'll explain more about this shortly.\n\nThe lender transfers their MarketTokens to different accounts using",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/266"
+  },
+  {
+   "id": "H-06",
+   "severity": "high",
+   "title": "Borrower can drain all funds of a sanctioned lender",
+   "locations": [
+    {
+     "file": "src/WildcatSanctionsSentinel.sol",
+     "start_line": 96,
+     "end_line": 97
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 173,
+     "end_line": 174
+    },
+    {
+     "file": "src/market/WildcatMarketWithdrawals.sol",
+     "start_line": 166,
+     "end_line": 170
+    }
+   ],
+   "description": "### Lines of code\n\n<br>\n<br>\n\n### Impact\n\nThe `WildcatMarketBase#_blockAccount()` function that is used to block a sanctioned lender contains a critical bug. It incorrectly calls `IWildcatSanctionsSentinel(sentinel).createEscrow()` with misordered arguments, accidentally creating a vulnerable escrow that enables the borrower to drain all the funds of the sanctioned lender.\n\nThe execution of withdrawals (`WildcatMarketWithdrawals#executeWithdrawal()`) also performs a check if the `accountAddress` is sanctioned and if it is, then escrow is created and the amount that was to be sent to the lender is sent to the escrow. That escrow, however, is also created with the `account` and `borrower` arguments in the wrong order.\n\nThat means whether or not the borrower has anything to do with a sanctioned account and their funds ever, that account will never be able to get their money back in case their sanction gets dismissed.\n\n### Proof of Concept\n\nConsider this scenario to illustrate how the issue can be exploited:\n1.  Bob The Borrower creates a market.\n2.  Bob authorizes Larry The Lender as a lender in the created market.\n3.  Larry deposits funds into the market.\n4.  Larry gets sanctioned in Chainalysis.\n5.  Bob invokes `WildcatMarket#nukeFromOrbit(larryAddress)`, blocking Larry and creating a vulnerable `WildcatSanctionsEscrow` where Larry's market tokens are transferred.\n6.  Bob authorizes himself as a lender in the market via `WildcatMarketController#authorizeLenders(bobAddress)`.\n7",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/68"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "When a batch of withdrawals expires, that batch is often underpaid their owed interest",
+   "locations": [
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 361,
+     "end_line": 376
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 466,
+     "end_line": 492
+    }
+   ],
+   "description": "### Lines of code\n\n<br>\n\n### Impact\n\nUntil the exact timestamp that a payment is processed for a given withdrawal batch (`batch.scaledAmountBurned` incremented, `batch.normalizedAmountPaid` incremented), the underlying amount of that batch should continue to be earning interest. It's only when the payment is actually made that the underlying amount of the batch should stop earning interest - at this point users in that batch are actually able to withdraw funds. This is clear with the general flow of logic of how `_applyWithdrawalBatchPayment` is being called.\n\nThis flow is not being followed when a batch of withdrawals first expires. Instead of getting paid interest up until the current `block.timestamp`, they are only paid interest up to the timestamp of the expiry. This means, (assuming theres enough assets currently in the market to pay off that batch of withdrawals) users in that batch are unfairly losing out on (`block.timestamp` - expiry) the duration of interest. As this duration increases, those lenders are losing increasing amounts of interest.\n\n### Proof of Concept\n\nThe logic for handling a withdrawal batch when it first expires occurs in the `WildcatMarketBase:_getUpdatedState` function, which is defined as follows:\n\nEffectively, the market parameters related to the accrued interest owed to lenders (most important of which is `state.scaleFactor`) is updated in the `state.updateScaleFactorAndFees(..)` call, which we can see updates the interest up to the `expiry` ti",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/644"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Blocked accounts keep earning interest contrary to the WhitePaper",
+   "locations": [
+    {
+     "file": "src/market/WildcatMarketConfig.sol",
+     "start_line": 79,
+     "end_line": 79
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 178,
+     "end_line": 178
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 163,
+     "end_line": 163
+    }
+   ],
+   "description": "### Lines of code\n\n<br>\n\n### Proof of Concept\n\nLenders might be flagged as sanctioned by the ChainAnalysis oracle and these lenders can be blocked with the `nukeFromOrbit()` function or during a withdrawal execution. Both of these functions will call the internal `_blockAccount()` function.\n\nAs we can see above, if the user's scaled balance is greater than zero, an escrow contract is created for market tokens and the scaled token balance is transferred to the escrow contract.\n\nIn this protocol, there are two types of tokens: Underlying tokens, and market tokens. Market tokens are used for internal balance accounting and it is tracked with `scaled balances`. Underlying tokens are tracked with `normalized balances`. `scaleFactor` is the value that provides accumulated interest, and increment with every state update. `scaled balances` are multiplied by the `scaleFactor` and this will provide the `normalized balances`.\n\n- Scaled balances do earn interest.\n- Normalized balances do not earn interest.\n\nAccording to the protocol's WhitePaper (*page 16*), blocked accounts should not earn interest. \n> \"The effect of this would be that an auxiliary escrow contract is deployed and the debt obligation of the borrower towards the lender is transferred to this new contract. ***Interest does not accrue within this contract*** *from the time the debt is transferred, and the borrower is expected to immediately return the balance of funds due up to that time to the escrow contract.\"*\n\nHowever, ",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/550"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "Protocol markets are incompatible with rebasing tokens",
+   "locations": [
+    {
+     "file": "src/market/WildcatMarket.sol",
+     "start_line": 56,
+     "end_line": 65
+    },
+    {
+     "file": "src/market/WildcatMarket.sol",
+     "start_line": 111,
+     "end_line": 131
+    }
+   ],
+   "description": "Some tokens (eg. AMPL), known as rebasing tokens, have dynamic balances. This means that the token balance of an address could increase or decrease over time.\n\nHowever, markets in the protocol are unable to handle such changes in token balance. When lenders call `depositUpTo()`, the amount of assets they deposit is stored as a fixed amount in `account.scaledBalance`:\n\nWildcatMarket.sol#L56-L65\n\nAfterwards, when lenders want to withdraw their assets, the amount of assets that they can withdraw will be based off this value.\n\nTherefore, since a lender's `scaledBalance` is fixed and does not change according to the underlying asset balance, lenders will lose funds if they deposit into a market with a rebasing token as the asset.\n\nFor example, if AMPL is used as the market's asset, and AMPL rebases to increase the token balance of all its users, lenders in the market will still only be able to withdraw the original amount they deposited multiplied by the market's interest rate. The underlying increase in AMPL will not accrue to anyone, and is only accessible by the borrower by calling `borrow()`.\n\n### Impact\n\nIf a market uses a rebasing tokens as its asset, lenders will lose funds when the asset token rebases.\n\n### Recommended Mitigation\n\nConsider implementing a token blacklist in the protocol, such as in `WildcatArchController`, and adding all rebasing tokens to this blacklist.\n\nAdditionally, consider documenting that markets are not compatible with rebasing tokens.\n\n### Assessed",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/503"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "Calculation for lender withdrawals in `_applyWithdrawalBatchPayment()` should not round up",
+   "locations": [
+    {
+     "file": "src/market/WildcatMarketWithdrawals.sol",
+     "start_line": 74,
+     "end_line": 121
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 510,
+     "end_line": 518
+    },
+    {
+     "file": "src/libraries/MarketState.sol",
+     "start_line": 63,
+     "end_line": 71
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 502,
+     "end_line": 502
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 238,
+     "end_line": 240
+    },
+    {
+     "file": "src/libraries/MarketState.sol",
+     "start_line": 138,
+     "end_line": 143
+    },
+    {
+     "file": "src/market/WildcatMarket.sol",
+     "start_line": 20,
+     "end_line": 29
+    },
+    {
+     "file": "src/market/WildcatMarket.sol",
+     "start_line": 133,
+     "end_line": 161
+    }
+   ],
+   "description": "After a lender calls `queueWithdrawal()`, the amount of assets allocated to a withdrawal batch is calculated  in `_applyWithdrawalBatchPayment()` as shown:\n\nWildcatMarketBase.sol#L510-L518\n\nThe calculation relies on `normalizeAmount()` to convert the amount of market tokens in a batch into assets.\n\nHowever, as `normalizeAmount()` rounds up, it might cause the amount of assets allocated to a batch to be 1 higher than the correct amount. For example, if `availableLiquidity` is `77e6` USDC, `normalizedAmount` could become `77e6 + 1` after calculation due to rounding.\n\nThis is problematic, as it causes `totalDebts()` to increase, causing the market to incorrectly become delinquent after `_applyWithdrawalBatchPayment()` is called although the borrower has transferred sufficient assets.\n\nMore specifically, if a market's asset balance is equal to `totalDebts()`, it should never be delinquent, regardless of what function is called, as the market has sufficient assets to cover the amount owed. However, due to the bug shown above, this could occur after a function such as `queueWithdrawal()` is called.\n\n### Impact\n\nA market could incorrectly become delinquent after `_applyWithdrawalBatchPayment()` is called.\n\nThis could cause a borrower to wrongly pay a higher interest rate; for example:\n\n- Borrower calls `totalDebts()` to get the amount of assets owed.\n- Borrower transfers the assets to the market and calls `updateState()`.\n- Borrower assumes that the market is no longer delinquent.\n-",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/501"
+  },
+  {
+   "id": "M-05",
+   "severity": "medium",
+   "title": "`collectFees()` updates delinquency wrongly as `_writeState()` is called before assets are transferred",
+   "locations": [
+    {
+     "file": "src/market/WildcatMarket.sol",
+     "start_line": 106,
+     "end_line": 107
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 448,
+     "end_line": 453
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 238,
+     "end_line": 240
+    },
+    {
+     "file": "src/libraries/FeeMath.sol",
+     "start_line": 159,
+     "end_line": 169
+    }
+   ],
+   "description": "The `collectFees()` function calls `_writeState()` before transferring assets to the `feeRecipient`:\n\nWildcatMarket.sol#L106-L107\n\nHowever, `_writeState()` calls `totalAssets()` when checking if the market is delinquent:\n\nWildcatMarketBase.sol#L448-L453\n\n`totalAssets()` returns the current asset balance of the market:\n\nWildcatMarketBase.sol#L238-L240\n\nSince the transfer of assets is only performed *after* `_writeState()` is called, `totalAssets()` will be higher than it should be in `_writeState()`. This could cause `collectFees()` to incorrectly update `state.isDelinquent` to `false` when the market is still delinquent.\n\nFor example:\n\n- Assume a market has the following state:\n   - `liquidityRequired() = 1050`.\n  - `totalAssets() = 1000`.\n  - `state.accruedProtocolFees = 50`.\n- The market's borrower calls `collectFees()`. In `_writeState()`:\n  - `liquidityRequired() = 1050 - 50 = 1000`.\n  - `totalAssets() = 1000` since the transfer of assets has not occurred.\n  - As `liquidityRequired() == totalAssets()`, `isDelinquent` is updated to `false`.\n  - However, the market is actually still delinquent as `totalAssets()` will be `950` after the call to `collectFees()`.\n\n### Impact\n\n`collectFees()` will incorrectly update the market to non-delinquent when `liquidityRequired() < totalAssets() + state.accuredProtocolFees`.\n\nShould this occur, the delinquency fee will not be added to `scaleFactor` until the market's state is updated later on, causing a loss of yield for lenders since th",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/500"
+  },
+  {
+   "id": "M-06",
+   "severity": "medium",
+   "title": "`create2WithStoredInitCode()` does not revert if contract deployment failed",
+   "locations": [
+    {
+     "file": "src/libraries/LibStoredInitCode.sol",
+     "start_line": 106,
+     "end_line": 117
+    },
+    {
+     "file": "src/WildcatMarketController.sol",
+     "start_line": 354,
+     "end_line": 357
+    },
+    {
+     "file": "src/WildcatArchController.sol",
+     "start_line": 192,
+     "end_line": 195
+    },
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 79,
+     "end_line": 99
+    }
+   ],
+   "description": "In `LibStoredInitCode.sol`, the `create2WithStoredInitCode()` function, which is used to deploy contracts with the `CREATE2` opcode, is as shown:\n\nLibStoredInitCode.sol#L106-L117\n\nThe `create2` opcode returns `address(0)` if contract deployment reverted. However, as seen from above,  `create2WithStoredInitCode()` does not check if the `deployment` address is `address(0)`.\n\nThis is an issue as `deployMarket()` will not revert when deployment of the `WildcatMarket` contract fails:\n\nWildcatMarketController.sol#L354-L357\n\nTherefore, if the origination fee is enabled for the protocol, users that call `deployMarket()` will pay the origination fee even if the market was not deployed.\n\nAdditionally, the `market` address will be registered in the `WildcatArchController` contract and added to `_addControlledMarkets`. This will cause both sets to become inaccurate if deployment failed as `market` would be an address that has no code.\n\nThis also leads to more problems if a user attempts to call `deployMarket()` with the same `asset`, `namePrefix` and `symbolPrefix`. Since the `market` address has already been registered, `registerMarket()` will revert when called for a second time:\n\nWildcatArchController.sol#L192-L195\n\nAs such, if a user calls `deployMarket()` and market deployment fails, they cannot call `deployMarket()` with the same set of parameters ever again.\n\nNote that it is possible for market deployment to fail, as seen in the constructor of `WildcatMarketBase`:\n\nWildcatMarketBa",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/499"
+  },
+  {
+   "id": "M-07",
+   "severity": "medium",
+   "title": "Removing markets from `WildcatArchController` gives lenders immunity from sanctions",
+   "locations": [
+    {
+     "file": "src/WildcatSanctionsSentinel.sol",
+     "start_line": 95,
+     "end_line": 102
+    },
+    {
+     "file": "src/WildcatArchController.sol",
+     "start_line": 192,
+     "end_line": 197
+    },
+    {
+     "file": "src/WildcatArchController.sol",
+     "start_line": 199,
+     "end_line": 204
+    },
+    {
+     "file": "src/market/WildcatMarketConfig.sol",
+     "start_line": 74,
+     "end_line": 81
+    },
+    {
+     "file": "src/market/WildcatMarketWithdrawals.sol",
+     "start_line": 123,
+     "end_line": 188
+    },
+    {
+     "file": "src/market/WildcatMarketToken.sol",
+     "start_line": 64,
+     "end_line": 82
+    },
+    {
+     "file": "src/market/WildcatMarket.sol",
+     "start_line": 31,
+     "end_line": 77
+    },
+    {
+     "file": "src/market/WildcatMarketWithdrawals.sol",
+     "start_line": 74,
+     "end_line": 121
+    }
+   ],
+   "description": "In `WildcatSanctionsSentinel.sol`, the `createEscrow()` function checks that `msg.sender` is a registered market in the `WildcatArchController` contract:\n\nWildcatSanctionsSentinel.sol#L95-L102\n\nThis is meant to ensure that `createEscrow()` can only be called by markets deployed by the protocol, since they are registered using `registerMarket()`.\n\nHowever, such an implementation does not account for markets that are removed using the `removeMarket()` function.\n\nIf a market is removed, it should still be able to operate normally as a registered market would. However, due to the check shown above, any function that calls `createEscrow()` will always revert for removed markets, namely `nukeFromOrbit()` and `executeWithdrawal()` when they are called for sanctioned lenders.\n\n### Impact\n\nIf a market is removed, lenders that are sanctioned on Chainalysis cannot be blocked using `nukeFromOrbit()` since the function will always revert.\n\nThis is problematic, as sanctioned addresses will still be able to interact with the market in various ways, such as transferring market tokens, making deposits or calling `queueWithdrawal()`, when they should not be able to.\n\nSanctioned lenders will also be unable to call `executeWithdrawal()` to withdraw their assets from the market into their own escrows.\n\n### Proof of Concept\n\nThe following test demonstrates how `nukeFromOrbit()` and `executeWithdrawal()` will revert for sanctioned lenders when a market is removed from the `WildcatArchController` co",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/498"
+  },
+  {
+   "id": "M-08",
+   "severity": "medium",
+   "title": "`setAnnualInterestBips()` can be abused to keep a market's reserve ratio at 90%",
+   "locations": [
+    {
+     "file": "src/WildcatMarketController.sol",
+     "start_line": 472,
+     "end_line": 485
+    },
+    {
+     "file": "test/shared/TestConstants.sol",
+     "start_line": 21,
+     "end_line": 21
+    }
+   ],
+   "description": "If a borrower calls `setAnnualInterestBips()` to reduce a market's annual interest rate, its reserve ratio will be set to 90% for 2 weeks:\n\nWildcatMarketController.sol#L472-L485\n\nThis is meant to give lenders the option to withdraw from the market should they disagree with the decrease in annual interest rate.\n\nHowever, such an implementation can be abused by a borrower in a market where the reserve ratio above 90%:\n\n1. Borrower deploys a market with a reserve ratio at 95%.\n2. A lender, who agrees to a 95% reserve ratio, deposits into the market.\n3. Borrower calls `setAnnualInterestBips()` to reduce `annualInterestBips` by 1.\n   - This causes the market's reserve ratio to be set to 90% for 2 weeks.\n4. After 2 weeks, the borrower calls `setAnnualInterestBips()` and decreases `annualInterestBips` by 1 again.\n5. By repeating steps 3 and 4, the borrower can effectively keep the market's reserve ratio at 90% forever.\n\nIn the scenario above, the 5% reduction in reserve ratio works in favor of the borrower since they do not have to keep as much assets in the market. The amount of assets that all lenders can withdraw at any given time will also be 5% less than what it should be.\n\nNote that it is possible for a market to be deployed with a reserve ratio above 90% if the protocol's `MaximumReserveRatioBips` permits. For example, `MaximumReserveRatioBips` is set to 100% in current tests:\n\nTestConstants.sol#L21\n\n### Impact\n\nIn a market where the reserve ratio is above 90%, a borrower can",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/497"
+  },
+  {
+   "id": "M-09",
+   "severity": "medium",
+   "title": "Pending withdrawal batch debt cannot be paid by the borrower until the cycle ends",
+   "locations": [
+    {
+     "file": "src/market/WildcatMarketBase.sol",
+     "start_line": 358,
+     "end_line": 388
+    }
+   ],
+   "description": "The borrower will have to pay the interest and fees until the end of the withdrawal cycle.\n\n### Proof of Concept\n\nTo repay a lender who has requested for withdrawal, the borrower is supposed to transfer the assets to the market and call the `updateState()` function. But the `_getUpdatedState()` function inside the `updateState` doesn't process the withdrawal batch with the latest available assets unless the batch has been expired. \n\nThis will lead to the borrower paying the interest and fees, even though the pending withdrawal debt has been repaid to the market.\n\n### Demo\n\nAdd the following file in the test folder and run `forge test --mt testBorrowerHasToPayInterestTillTheCycleEndEvenAfterReturningAsset`:\n\n### Recommended Mitigation Steps\n\nUse `_applyWithdrawalBatchPayment()` in `_getUpdatedState()` similar to the implementation in `queueWithdrawal()`.\n\n### Assessed type\n\nTiming\n\n**d1ll0n (Wildcat) acknowledged**\n\n***",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/365"
+  },
+  {
+   "id": "M-10",
+   "severity": "medium",
+   "title": "Function `WildcatMarketController.setAnnualInterestBips` allows for values outside the factory range",
+   "locations": [
+    {
+     "file": "WildcatMarketController.sol"
+    }
+   ],
+   "description": "When a `WildcatMarketController` is created, it is hardcoded with a `MinimumAnnualInterestBips` and `MaximumAnnualInterestBips` range that cannot be changed; these values come from `WildcatMarketControllerFactory` where they are specified by the protocol owners.\n\nWhen a market is created at the borrower's request, the annual interest requested by the borrower is validated to sit within these bounds.\n\nHowever, the borrower is also allowed to change this value at a later point through the `WildcatMarketController.setAnnualInterestBips` function. This entry point does not offer any validation, except for the downstream `WildcatMarket.setAnnualInterestBips` that checks for the value not to exceed `BIPS`.\n\n### Impact\n\nAfter the creation of a market, the borrower is allowed to change its annual interest outside the bounds allowed by the protocol.\n\n### Proof of Concept\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nConsider introducing the validation of the new interest rate:\n\n### Assessed type\n\nInvalid Validation\n\n**laurenceday (Wildcat) commented:**\n > Mitigated here, adjusted to proposed solution with this commit.\n\n**laurenceday (Wildcat) confirmed**\n\n***",
+   "url": "https://github.com/code-423n4/2023-10-wildcat-findings/issues/196"
+  },
+  {
+   "id": "M-11",
+   "severity": "medium",
+   "title": "Return values of `transfer()`/`transferFrom()` not checked and unsafe usage",
+   "locations": [
+    {
+     "file": "src/WildcatSanctionsEscrow.sol",
+     "start_line": 38,
+     "end_line": 38
+    }
+   ],
+   "description": "*Note: This finding was reported via the winning Automated Findings report. It was declared out of scope for the audit, but is being included here for completeness.*\n\n### Return values not checked\n\nNot all ERC20 implementations `revert()` when there's a failure in `transfer()` or `transferFrom()`. The function signature has a boolean return value and they indicate errors that way instead. By not checking the return value, operations that should have marked as failed, may potentially go through without actually transfer anything.\n\n### Unsafe usage\nSome tokens do not implement the ERC20 standard properly. For example, Tether (USDT)'s `transfer()` and `transferFrom()` functions do not return booleans as the ERC20 specification requires, and instead have no return value. When these sorts of tokens are cast to IERC20/ERC20, their function signatures do not match and therefore the calls made will revert.\nIt is recommended to use the `SafeERC20`'s `safeTransfer()` and `safeTransferFrom()` from OpenZeppelin instead.\n\n### Instances\n*There is 1 instance of these issues:*\n\nWildcatSanctionsEscrow.sol (#L38)\n\n**laurenceday (Wildcat) confirmed and commented**:\n> Fixed by utilising `SafeERC20`.\n\n**0xTheC0der (judge) commented:**\n> Even checking the return values of ERC-20 transfers is problematic and insufficient due to popular tokens like USDT deviating from the spec. One always has to use SafeERC20 (as already mentioned by the sponsor), otherwise this is a valid Medium severity finding.\n>",
+   "url": "https://gist.github.com/code423n4/265e1707379b9a3f89cf18aa0bffcb7c"
+  }
+ ],
+ "notes": ""
+}

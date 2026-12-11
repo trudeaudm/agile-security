@@ -6,8 +6,10 @@ compiling and running tests happens only inside the sandbox.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 IGNORED_DIRS = {".git", "node_modules", "out", "cache", "artifacts", "cache_forge", "broadcast"}
@@ -73,37 +75,64 @@ def fetch(spec: str, dest: Path) -> str | None:
     return commit
 
 
+def _uses_modern_yarn(root: Path) -> bool:
+    if (root / ".yarnrc.yml").exists():
+        return True
+    try:
+        pm = json.loads((root / "package.json").read_text()).get("packageManager", "")
+    except (OSError, ValueError):
+        return False
+    return pm.startswith("yarn@") and not pm.startswith("yarn@1")
+
+
 def install_js_dependencies(root: Path) -> str | None:
-    """Install node packages with lifecycle scripts disabled. Returns the tool used."""
+    """Install node packages with lifecycle scripts disabled. Returns the command used.
+
+    Tries the project's own package manager first, then falls back to plain npm, since
+    only the Solidity sources in node_modules matter here.
+    """
     if not (root / "package.json").exists() or (root / "node_modules").exists():
         return None
-    if (root / "yarn.lock").exists():
-        cmd = ["yarn", "install", "--frozen-lockfile", "--ignore-scripts", "--non-interactive"]
-    elif (root / "pnpm-lock.yaml").exists():
-        cmd = ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"]
-    elif (root / "package-lock.json").exists():
-        cmd = ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]
-    else:
-        cmd = ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"]
-    if shutil.which(cmd[0]) is None:
-        if cmd[0] != "npm" and shutil.which("npm"):
-            cmd = [
+    attempts: list[list[str]] = []
+    with tempfile.TemporaryDirectory() as cache:
+        if (root / "yarn.lock").exists() and not _uses_modern_yarn(root) and shutil.which("yarn"):
+            attempts.append(
+                [
+                    "yarn",
+                    "install",
+                    "--frozen-lockfile",
+                    "--ignore-scripts",
+                    "--non-interactive",
+                    "--cache-folder",
+                    cache,
+                ]
+            )
+        elif (root / "pnpm-lock.yaml").exists() and shutil.which("pnpm"):
+            attempts.append(["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"])
+        elif (root / "package-lock.json").exists():
+            attempts.append(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"])
+        attempts.append(
+            [
                 "npm",
                 "install",
                 "--ignore-scripts",
                 "--no-audit",
                 "--no-fund",
                 "--legacy-peer-deps",
+                "--cache",
+                cache,
             ]
-        else:
-            raise IntakeError(f"{cmd[0]} is needed to install this project's dependencies")
-    res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=1200)
-    if res.returncode != 0 and cmd[0] == "npm" and "--legacy-peer-deps" not in cmd:
-        cmd = [*cmd, "--legacy-peer-deps"]
-        res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=1200)
-    if res.returncode != 0:
-        raise IntakeError(f"dependency install failed: {res.stderr.strip()[-800:]}")
-    return cmd[0]
+        )
+        if shutil.which("npm") is None:
+            raise IntakeError("npm is needed to install this project's dependencies")
+        errors = []
+        for cmd in attempts:
+            res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=1500)
+            if res.returncode == 0:
+                return " ".join(cmd[:2])
+            errors.append(f"{' '.join(cmd[:2])}: {(res.stderr or res.stdout).strip()[-400:]}")
+            shutil.rmtree(root / "node_modules", ignore_errors=True)
+    raise IntakeError("dependency install failed: " + " | ".join(errors))
 
 
 def forge_std_cache() -> Path:

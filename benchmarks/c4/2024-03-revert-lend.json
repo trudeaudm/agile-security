@@ -1,0 +1,614 @@
+{
+ "id": "c4-2024-03-revert-lend",
+ "source": "https://github.com/code-423n4/2024-03-revert-lend@62ad70e634082930aed861e153d2c1e0cc94e44e",
+ "scope": [
+  "src/V3Vault.sol",
+  "src/V3Oracle.sol",
+  "src/InterestRateModel.sol",
+  "src/automators/AutoExit.sol",
+  "src/automators/Automator.sol",
+  "src/transformers/AutoCompound.sol",
+  "src/transformers/AutoRange.sol",
+  "src/transformers/LeverageTransformer.sol",
+  "src/transformers/V3Utils.sol",
+  "src/utils/FlashloanLiquidator.sol",
+  "src/utils/Swapper.sol"
+ ],
+ "tier": "standard",
+ "reference": "https://github.com/code-423n4/2024-03-revert-lend-findings",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "`V3Vault.sol` permit signature does not check receiving token address is USDC",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 877,
+     "end_line": 877
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 717,
+     "end_line": 717
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 893,
+     "end_line": 893
+    }
+   ],
+   "description": "In `V3Vault.sol` there all 3 instances of `permit2.permitTransferFrom()`, all 3 does not check token transfered in is USDC token.\nAllowing user to craft permit signature from any ERC20 token and Vault will accept it as USDC.\n\n### Impact\n\nUser can steal all USDC from vault using permit signature of any ERC20 token.\n\n### Proof of Concept\n\nHere is how Vault accept USDC from user. Vault will accept `Uniswap.Permit2` signature transfer allowance from Permit2 then to vault contract.\n\nBelow is permit signature struct that can be decoded from user provided data:\n\n`V3Vault.sol` needs to check `TokenPermissions.token` is USDC, same as vault main asset.\n\n`Uniswap.permit2.permitTransferFrom()` only checks if the sign signature is correct. This is meaningless as Vault does not validate input data.\n\nThis allows users to use any ERC20 token, gives allowance and permits to `Uniswap.Permit2`. The Vault will accept any transfer token from `Permit2` as USDC. Allowing users to deposit any ERC20 token and steal USDC from vault.\n\n### Recommended Mitigation Steps\n\nFix missing user input validations in 3 all instances of `permit2`:\n\n<br>\n<br>\n\n### Assessed type\n\nERC20\n\n**kalinbas (Revert) confirmed**\n\n**Revert mitigated:**\n> PR here - checks token in permit.\n\n**Status:** Mitigation confirmed. Full details in reports from thank_you, b0g0 and ktg.\n\n***",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/368"
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "Risk of reentrancy `onERC721Received` function to manipulate collateral token configs shares",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 454,
+     "end_line": 473
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1223,
+     "end_line": 1241
+    }
+   ],
+   "description": "<br>\n\n### Issue Description\n\nThe `onERC721Received` function is invoked whenever the vault contract receives a Uniswap V3 position ERC721 token. This can happen either when an owner creates a new position or when a transformation occurs.\n\nFor this issue, we'll focus on the second case, specifically when a position is going through a transformation, which creates a new position token. In such a case, we have `tokenId != oldTokenId`, and the else block is run, as shown below:\n\nWe should note that the `_cleanupLoan` function does return the old position token to the owner:\n\nThe issue that can occur is that the `_cleanupLoan` is invoked before the `_updateAndCheckCollateral` call. So, a malicious owner can use the `onERC721Received` callback when receiving the old token to call the `borrow` function, which makes changes to `loans[tokenId].debtShares` and calls `_updateAndCheckCollateral`. When the call resumes, the `V3Vault.onERC721Received` function will call `_updateAndCheckCollateral` again, resulting in incorrect accounting of internal token configs debt shares (`tokenConfigs[token0].totalDebtShares` & `tokenConfigs[token1].totalDebtShares`) and potentially impacting the vault borrowing process negatively.\n\n### Proof of Concept\n\nLet's use the following scenario to demonstrate the issue:\n\nBefore starting, we suppose the following states:\n\n- `tokenConfigs[token0].totalDebtShares = 10000`\n- `tokenConfigs[token1].totalDebtShares = 15000`\n\n1. Bob has previously deposited a Uniswap",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/323"
+  },
+  {
+   "id": "H-03",
+   "severity": "high",
+   "title": "`V3Vault::transform` does not validate the `data` input and allows a depositor to exploit any position approved on the transformer",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 400,
+     "end_line": 400
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 497,
+     "end_line": 497
+    },
+    {
+     "file": "src/transformers/AutoCompound.sol",
+     "start_line": 16,
+     "end_line": 16
+    }
+   ],
+   "description": "Any account holding a position inside `V3Vault` can transform any NFT position outside the vault that has been delegated to Revert operators for transformation (`AutoRange`, `AutoCompound` and all other transformers that manage positions outside of the vault).\n\nThe exploiter can pass any `params` at any time, affecting positions they do not own and their funds critically.\n\n### Vulnerability details\n\nIn order to borrow from `V3Vault`, an account must first create a collateralized position by sending his position NFT through the `create()` function\n\nAny account that has a position inside the vault can use the `transform()` function to manage the NFT, while it is owned by the vault:\n\nThe user passes an approved transformer address and the calldata to execute on it. The problem here is that the function only validates the ownership of the `uint256 tokenId` input parameter. However, it never checks if the `tokenId` encoded inside `bytes calldata data` parameter belongs to `msg.sender`.\n\nThis allows any vault position holder to **call an allowed transformer with arbitrary params encoded as calldata and change any position delegated to that transformer**.\n\nThis will impact all current and future transformers that manage Vault positions. To prove the exploit, I'm providing a coded POC using the `AutoCompound` transformer.\n\n### Proof of Concept\n\nA short explanation of the POC:\n\n- `Alice` is an account outside the vault that approves her position `ALICE_NFT` to be auto-compounded by Re",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/214"
+  },
+  {
+   "id": "H-04",
+   "severity": "high",
+   "title": "`V3Utils.execute()` does not have caller validation, leading to stolen NFT positions from users",
+   "locations": [
+    {
+     "file": "t.sol"
+    }
+   ],
+   "description": "When a user wants to use `V3Utils`, one of the flows stated by the protocol is as follows:\n\n- TX1: User calls `NPM.approve(V3Utils, tokenId)`.\n- TX2: User calls `V3Utils.execute()` with specific instructions.\n\n> Note that this can't be done in one transaction since in TX1, the NPM has to be called directly by the EOA which owns the NFT. Thus, the `V3Utils.execute()` would have to be called in a subsequent transaction.\n\nNow this is usually a safe design pattern, but the issue is that `V3Utils.execute()` does not validate the owner of the UniV3 Position NFT that is being handled. This allows anybody to provide arbitrary instructions and call `V3Utils.execute()` once the NFT has been approved in TX1.\n\nA malicious actor provide instructions that include the following:\n\n1. `WhatToDo = WITHDRAW_AND_COLLECT_AND_SWAP`.\n2. `recipient = malicious_actor_address`.\n3. `liquidity = total_position_liquidity`.\n\nThis would collect all liquidity from the position that was approved, and send it to the malicious attacker who didn't own the position.\n\n### Impact\n\nThe entire liquidity of a specific UniswapV3 liquidity provision NFT can be stolen by a malicious actor, with zero cost.\n\n### Proof of Concept\n\nThis foundry test demonstrates how an attacker can steal all the liquidity from a UniswapV3 position NFT that is approved to the V3Utils contract.\n\nTo run the PoC:\n\n1. Add the following foundry test to `test/integration/V3Utils.t.sol`.\n2. Run the command `forge test --via-ir --mt test_backRunAppr",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/141"
+  },
+  {
+   "id": "H-05",
+   "severity": "high",
+   "title": "`_getReferencePoolPriceX96()` will show incorrect price for negative tick deltas in current implementation cause it doesn't round up for them",
+   "locations": [
+    {
+     "file": "src/V3Oracle.sol",
+     "start_line": 357,
+     "end_line": 374
+    },
+    {
+     "file": "src/V3Oracle.sol",
+     "start_line": 369,
+     "end_line": 369
+    },
+    {
+     "file": "src/V3Oracle.sol",
+     "start_line": 40,
+     "end_line": 40
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 702,
+     "end_line": 703
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1275,
+     "end_line": 1275
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1199,
+     "end_line": 1205
+    },
+    {
+     "file": "src/automators/Automator.sol",
+     "start_line": 168,
+     "end_line": 197
+    },
+    {
+     "file": "src/transformers/AutoCompound.sol",
+     "start_line": 130,
+     "end_line": 139
+    }
+   ],
+   "description": "Take a look here.\n\nThis function is used to calculate the reference pool price. It uses either the latest slot price or TWAP based on twapSeconds.\n\nNow note that unlike the original uniswap implementation, here the delta of the tick cumulative is being calculated in a different manner, i.e [protocol implements (`tickCumulatives`[0] - `tickCumulatives`[1]](https://github.com/code-423n4/2024-03-revert-lend/blob/457230945a49878eefdc1001796b10638c1e7584/src/V3Oracle.sol#L369) instead of `tickCumulatives[1] - (tickCumulatives[0]` which is because here, `secondsAgos[0] = 0;` and  `secondsAgos[1] = twapSeconds;`; unlike in Uniswap OracleLibrary where `secondsAgos[0] = secondsAgo;` and `secondsAgos[1] = 0;`, so everything checks out and the tick deltas are calculated accurately, i.e in our case `tickCumulativesDelta = tickCumulatives[0] - tickCumulatives[1]`.\n\nThe problem now is that in the case if our `tickCumulativesDelta` is negative, i.e `int24(tickCumulatives[0] - tickCumulatives[1] < 0)` , then the tick should be rounded down, as it's done in the uniswap library.\n\nBut this is not being done and as a result, in the case if `int24(tickCumulatives[0] - tickCumulatives[1])` is negative and `(tickCumulatives[0] - tickCumulatives[1]) % secondsAgo != 0`, then the returned tick will be bigger then it should be; which opens possibility for some price manipulations and arbitrage opportunities.\n\n### Impact\n\n1. In this case, if `int24(tickCumulatives[0] - tickCumulatives[1])` is negative a",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/127"
+  },
+  {
+   "id": "H-06",
+   "severity": "high",
+   "title": "Owner of a position can prevent liquidation due to the `onERC721Received` callback",
+   "locations": [
+    {
+     "file": "t.sol"
+    }
+   ],
+   "description": "When liquidating a position, `_cleanUpLoan()` is called on the loan. This attempts to send the uniswap LP position back to the user via the following line:\n\nThis `safeTransferFrom` function call invokes the `onERC721Received` function on the owner's contract. The transaction will only succeed if the owner's contract returns the function selector of the standard `onERC721Received` function. However, the owner can design the function to return an invalid value, and this would lead to the `safeTransferFrom` reverting, thus being unable to liquidate the user.\n\n### Impact\n\nThis leads to bad debt accrual in the protocol which cannot be prevented, and eventually insolvency.\n\n### Proof of Concept\n\nBelow is a foundry test that proves this vulnerability. To run the PoC:\n\n1. Copy the attacker contract into `test/integration/V3Vault.t.sol`.\n2. In the same file, copy the contents of the 'foundry test' dropdown into the `V3VaultIntegrationTest` contract.\n3. In the terminal, enter `forge test --via-ir --mt test_preventLiquidation -vv`.\n\nAttacker Contract:\n\nFoundry test:\n\nTerminal output:\n\n### Recommended Mitigation Steps\n\nOne solution would be to approve the NFT to the owner and provide a way (via the front-end or another contract) for them to redeem the NFT back later on. This is a \"pull over push\" approach and ensures that the liquidation will occur.\n\nExample:\n\n### Assessed type\n\nDoS\n\n**kalinbas (Revert) confirmed**\n\n**Revert mitigated:**\n> PRs here and here - removed sending of NFT to av",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/54"
+  },
+  {
+   "id": "M-01",
+   "severity": "medium",
+   "title": "An attacker can easily bypass the collateral value limit factor checks",
+   "locations": [
+    {
+     "file": "t.sol"
+    }
+   ],
+   "description": "The collateral value limit factor checks in `_updateAndCheckCollateral()` are used to check if the current value of used collateral is more than the allowed limit. The problem here is that these checks are not done when withdrawing lent tokens so an attacker can easily bypass these checks.\n\nExample:\n\n1. The collateral value limit factor is set to 90% for both collateral tokens.\n2. The lent amount is 100 USDC and Alice has borrowed 90 USDC.\n3. An attacker wants to borrow the remaining 10 USDC but he cant because of the checks.\n4. He executes an attack in 1 transaction - he supplies 10 USDC, borrows 10 USDC and then withdraws the 10 USDC that he lent.\n5. The amount borrowed is 100 USDC even though the collateral factor is 90%.\n\nThe attacker can do this to bypass the checks, this can also block calls from the AutoRange automator. Whenever a new position is sent, `_updateAndCheckCollateral()` is called, which will revert because the attacker surpassed the limits.\n\n### Impact\n\nThe attacker can easily surpass the limits, this can also make calls from AutoRange revert because `_updateAndCheckCollateral()` is called when the position is replaced and it will revert because the limits were surpassed. The automator will fail to change the range of the positions.\n\n### Proof of Concept\n\nAdd this to `V3Vault.t.sol`, as you can see the limits were surpassed:\n\n### Tools Used\n\nFoundry\n\n### Recommended Mitigation Steps\n\nNot sure how this should be fixed as the collateral tokens are configured ",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/466"
+  },
+  {
+   "id": "M-02",
+   "severity": "medium",
+   "title": "Protocol can be repeatedly gas griefed in `AutoRange` external call",
+   "locations": [],
+   "description": "Revert controlled `AutoRange` bot can be gas griefed and `execute()` reverted by malicious `onERC721Received` implementation\n\n### Vulnerability Details\n\nThe initiator of a transaction pays the transaction gas; in the case of `AutoRange::execute()` and `AutoRange::executeWithVault()`, this will be a Revert controlled bot which is set up as an `operator`. Newly minted NFTs are sent to users via `NPM::safeTransferFrom()` which uses the `onERC721Received` callback.\n\nAn attacker can implement a malicious implementation of this callback, by wasting all the transaction gas and reverting the function to grief the protocol. It is expected that the gas spent by bots initiating transactions will be covered by protocol fees; however, no protocol fees will be generated from the attacker's position, as `AutoRange::execute()` will not complete; so the protocol will experience a loss.\n\nFurthermore, once an attacker has set the token's config from `positionConfigs`, the protocol has no way to stop the griefing occurring each time the bot detects that the tokenId meets the conditions for a Range Change.\nToken Config is only removed from `positionConfigs` at the end of `execute()`, which the gas grief will prevent from being reached making it a recurring attack. The only recourse to the protocol is shutting down the contract completely by removing the bot address as an `operator` and DOSing the contract.\n\nAll this makes the likelihood of this attack quite high as it is a very inexpensive attack",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/459"
+  },
+  {
+   "id": "M-03",
+   "severity": "medium",
+   "title": "No `minLoanSize` means liquidators will have no incentive to liquidate small positions",
+   "locations": [],
+   "description": "No `minLoanSize` can destabilise the protocol.\n\n### Vulnerability Details\n\nAccording to protocol team, they plan to roll out the protocol with `minLoanSize = 0` and adjust that number if needs be. This can be a big issue because there will be no incentive for liquidators to liquidate small underwater positions given the gas cost. To do so would not make economic sense based on the incentive they would receive.\n\nIt also opens up a cheap attack path for would be attackers where they can borrow many small loans, which will go underwater as they accrue interest, but will not be liquidated.\n\n### Impact\n\nCan push the entire protocol into an underwater state. Underwater debt would first be covered by Protocol reserves and where they aren't sufficient, lenders will bear the responsibility of the uneconomical clean up of bad debt, so both the protocol and lenders stand to lose out.\n\n### Recommended Mitigation Steps\n\nClose the vulnerability by implementing a realistic `minLoanSize`, which will incentivise liquidators to clean up bad debt.\n\n**kalinbas (Revert) acknowledged and commented:**\n > Will do the deployment with a reasonable `minLoanSize`.\n\n**ronnyx2017 (judge) commented:**\n > Normally, I would mark such issues as Low. But given that this issue provides a substantial reminder to the sponsor, I am retaining it as Medium.\n\n***",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/455"
+  },
+  {
+   "id": "M-04",
+   "severity": "medium",
+   "title": "Due to interest rates update method, Interest-Free Loans are possible and the costs of DoS are reduced",
+   "locations": [
+    {
+     "file": "t.sol"
+    }
+   ],
+   "description": "Allowing in interest free debt in 1 block could have several unwanted results:\n\n- Allowing for in same block (not necessarily same transaction) **interest-free loans**, could be abused by wales for arbitrage operations, resulting in protocol users unable to borrow because of the daily limit.\n- **DoS attacks**, with the new updates on the main net resulting in way lower transaction fees, a whale account with a big position could borrow a big amount of money and then repay it in the same block; resulting in him not paying any interest, and users unable to borrow in this block. The attack will then be repeated in each block resulting in DoS.\n\nThe attack would result not only in DoS, but also the protocol Liquidity Providers (LPs), and the protocol would lose potential interest payments for their deposits.\n\nPlease also note, that in L2 blockchains, it is quite common for multiple L2 Blocks to have the same `block.timestamp`. So borrower could potentially have interest-free debt on the span of multiple blocks.\n\n### Proof of Concept\n\nTo prove the severance of the problems, we want to first demonstrate the math around the cost of a 24 hours DoS attack. Second, we want to demonstrate through a coded PoC, that when borrowing in the same block, there are no fees to be paid.\n\n**24 hours DoS costs:**\n\nBecause the debt is interest free (see next step, for PoC) the cost of a 24 hours DoS attack is the cost of the gas to borrow and repay the loan. Due to the new changes deployed to Ethereum",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/435"
+  },
+  {
+   "id": "M-05",
+   "severity": "medium",
+   "title": "`setReserveFactor` fails to update global interest before updating reserve factor",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol"
+    }
+   ],
+   "description": "### Impact\n\nWhen the vault owner calls `V3Vault.setReserveFactor()`, the function updates the reserve factor for the Vault. Unfortunately, if the global interest is not updated before the reserve factor is updated, the updated reserve factor will be retroactively applied in the exchange rate formula starting at the last update. This leads to unexpected lending rate changes causing lenders to receive unexpected more or less favorable lending exchange rate depending on what the updated reserve factor value is.\n\n### Proof of Concept\n\nThe lending rate formula is calculated ``_calculateGlobalInterest()`` and the formula can be defined as:\n\nIn the formula above, the supply rate is modified before being used to calculate the new lending rate as `supply rate * reserve factor`. This modified supply rate is then used to determine how much of a jump should occur in the lending rate via `newLendExchangeRateX96 = oldLendExchangeRateX96 + oldLendExchangeRateX96 * (block.timestamp - lastRateUpdate) * supplyRateX96 / Q96`. The larger the modified supply rate, the larger the jump is. The smaller the modified supply rate, the smaller the jump is.\n\nBy not updating the lending rate before updating the reserve factor, the updated reserve factor will retroactively be applied to the past artificially influencing the lending rate.\n\nTo best visualize this, let's look at the forge test below which shows two scenarios, one where the interest is updated before the reserve factor is updated and one where",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/427"
+  },
+  {
+   "id": "M-06",
+   "severity": "medium",
+   "title": "Users can lend and borrow above allowed limitations",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1250,
+     "end_line": 1251
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1262,
+     "end_line": 1263
+    }
+   ],
+   "description": "### Impact\n\nProtocol design includes limitations on how much a user can deposit and borrow per day. So it is 10% of lent money or `dailyLendIncreaseLimitMin`/`dailyDebtIncreaseLimitMin`, whichever is greater. Current implementation is wrong and makes it 110% because of mistake in calculations; which means that users are able to deposit/borrow close to 110% amount of current assets.\n\nIssue is in these calculations:\n\n### Proof of Concept\n\nFor borrow I used function `_setupBasicLoan()` already implemented by you in your tests. Add this tests beside your other tests in `test/integration/V3Vault.t.sol`:\n\n### Recommended Mitigation Steps\n\nFix is simple for `_resetDailyLendIncreaseLimit()`:\n\nAnd for `_resetDailyDebtIncreaseLimit()`:\n\n### Assessed type\n\nMath\n\n**kalinbas (Revert) confirmed**\n\n**Revert mitigated:**\n> Fixed here.\n\n**Status:** Mitigation confirmed. Full details in reports from thank_you, b0g0 and ktg.\n\n***",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/415"
+  },
+  {
+   "id": "M-07",
+   "severity": "medium",
+   "title": "Large decimal of `referenceToken` causes overflow at oracle price calculation",
+   "locations": [
+    {
+     "file": "V3Oracle.sol"
+    }
+   ],
+   "description": "The price calculation at the `V3Oracle.sol` will revert upon reaching certain level when `referenceToken` is used with high decimal value (e.g. 18). The revert (specifically happening when calling `getValue()`) would make the Chainlink price feed useless; yet the TWAP price source would still be available. The protocol team would have to disable Chainlink and rely exclusively on the TWAP source reducing security of the pricing. The issue could manifest itself after certain amount of time once the project is already live and only when price returned by the feed reaches certain point.\n\n### Proof of Concept\n\nThe following code line has an issue:\n\n    chainlinkPriceX96 = (10 ** referenceTokenDecimals) * chainlinkPriceX96 * Q96 / chainlinkReferencePriceX96\n                    / (10 ** feedConfig.tokenDecimals);\n\nWhen `referenceTokenDecimals` is 18, `chainlinkPriceX96` is higher than some threshold between 18 and 19 (in Q96 notation), which will cause arithmetic overflow.\n\n### Recommended Mitigation Steps\n\nInstead of calculating the price this way:\n\n    chainlinkPriceX96 = (10 ** referenceTokenDecimals) * chainlinkPriceX96 * Q96 / chainlinkReferencePriceX96\n                    / (10 ** feedConfig.tokenDecimals);\n\nIt could be done the following way as per Chainlink's recommendation:\n\n    if (referenceTokenDecimals > feedConfig.tokenDecimals)\n                chainlinkPriceX96 = (10 ** referenceTokenDecimals - feedConfig.tokenDecimals) * chainlinkPriceX96 * Q96 \n                / chai",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/409"
+  },
+  {
+   "id": "M-08",
+   "severity": "medium",
+   "title": "`DailyLendIncreaseLimitLeft` and `dailyDebtIncreaseLimitLeft` are not adjusted accurately",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 807,
+     "end_line": 949
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 807,
+     "end_line": 883
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 807,
+     "end_line": 1249
+    }
+   ],
+   "description": "### Vulnerability Details\n\nWhen the `V3Vault.sol#_withdraw` and `V3Vault.sol#_repay` functions are called, `dailyLendIncreaseLimitLeft` and `dailyDebtIncreaseLimitLeft` are increased. However, if it is called before `_withdraw` and `_repay` are called, this increase becomes meaningless.\n\n### Impact\n\nEven if the `V3Vault.sol#_withdraw` and `V3Vault.sol#_repay` functions are called, `dailyLendIncreaseLimitLeft` and `dailyDebtIncreaseLimitLeft` do not increase, so the protocol does not work as intended.\n\n### Proof of Concept\n\n`V3Vault.sol#_withdraw` is as follows:\n\nAs you can see, increase `dailylendIncreaselimitLeft` by the `asset` amount in `L949`. However, `V3Vault.sol#_deposit` is as follows:\n\nAs you can see on the right, the `dailyLendIncreaseLimitLeft` function is called in `L883`.\n`V3Vault.sol#_resetDailyLendIncreaseLimit` is as follows:\n\nLooking at the function above, the increase of `dailyLendIncreaseLimitLeft` in the withdraw performed before depositing when a new day begins is not reflected in the `dailyLendIncreaseLimitleft` control by `L1249`. That is, the increase will not be reflected in the `dailyLendIncreaseLimitLeft` control. The same problem exists in the `repay` and `borrow` functions.\n\n### Recommended Mitigation Steps\n\n`VeVault.sol#_withdraw` function is modified as follows:\n\n`VeVault.sol#_repay` function is modified as follows:\n\n**kalinbas (Revert) confirmed**\n\n**Revert mitigated:**\n> Fixed here.\n\n**Status:** Mitigation confirmed. Full details in reports fr",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/400"
+  },
+  {
+   "id": "M-09",
+   "severity": "medium",
+   "title": "Liquidation reward sent to msg.sender instead of recipient",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1078,
+     "end_line": 1080
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 741,
+     "end_line": 742
+    }
+   ],
+   "description": "### Vulnerability details\n\nWhen performing liquidation the liquidator will fill the `LiquidateParams` containing the liquidation details. The issue here is that instead of sending the liquidation rewards to the `LiquidateParams.recipient`, the rewards will be sent to `msg.sender`.\n\n### Impact\n\nThe liquidation rewards will be sent to `msg.sender` instead of the recipient, any external logic that relies on the fact that the liquidation rewards will be sent to recipient won't hold; this will influence the protocol's composability.\n\n### Proof of Concept\n\nIn order to keep the system safe the liquidator can and is incentivised to liquidate unhealthy positions. To do so the `liquidate()` function will be fired with the appropriate parameters.\nOne of those parameters is the `address recipient;`; the name is quite intuitive for this one, this is where the liquidation rewards are expected to sent.\n\nBut if we follow the `liquidation()` function logic, the rewards will not be sent to recipient address. This piece of code handles the reward distribution.\n\n    (amount0, amount1) =\n                _sendPositionValue(params.tokenId, state.liquidationValue, \n    @>  state.fullValue, state.feeValue, msg.sender); \n\nWe can see that `msg.sender` is being used instead of `params.recipient`.\n\n### Recommended Mitigation Steps\n\nThe mitigation is straight forward. Use `params.recipient` instead of `msg.sender` for that specific call.\n\n### Assessed type\n\nContext\n\n**kalinbas (Revert) confirmed**\n\n**Reve",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/389"
+  },
+  {
+   "id": "M-10",
+   "severity": "medium",
+   "title": "Users's tokens stuck in `AutoCompound` after Vault is deactivated",
+   "locations": [
+    {
+     "file": "src/automators/Automator.sol",
+     "start_line": 79,
+     "end_line": 82
+    },
+    {
+     "file": "src/transformers/AutoCompound.sol",
+     "start_line": 201,
+     "end_line": 207
+    }
+   ],
+   "description": "### Proof of Concept\n\nContract `AutoCompound` inherits `Automator` contract and it contains a function allowing the owner to disable a vault:\n\nUnlike `AutoExit` and `AutoRange` in which disabling `Vault` has no effect, if vault is disabled in `AutoCompound` then user cannot withdraw their balances:\n\nAs you can see in the first lines, if `vaults[owner] = false`, then `owner` must equal `msg.sender`, this will not be the case if the user has deposited their position to the Vault and hence cannot withdraw their balances.\n\nBelow is a POC for the above issue. Save this test case to file `test/integration/automators/AutoCompound.t.sol` and run it using command:\n\n`forge test --match-path test/integration/automators/AutoCompound.t.sol --match-test testTokenStuck -vvvv`\n\nIn this test case, I simulate the disabling of vault by `mockCall` the result of `nonfungiblePositionManager.ownerOf(tokenId)` to `address(0x123)`, since this address is not vault then the condition `vaults[owner]` is false.\n\n### Recommended Mitigation Steps\n\nI recommend checking the total user left tokens in variable `positionBalances` and only allow deactivating the current Vault if the number if zero.\n\n### Assessed type\n\nInvalid Validation\n\n**kalinbas (Revert) confirmed and commented:**\n > Agree this to be an issue. Probably will make whitelisting vaults in automators be a non-reversible action.\n\n**ronnyx2017 (judge) commented:**\n > A temporary, mitigable DoS caused by normal administrative operations, so a valid M",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/365"
+  },
+  {
+   "id": "M-11",
+   "severity": "medium",
+   "title": "Lack of safety buffer in `_checkLoanIsHealthy` could subject users who take out the max loan into a forced liquidation",
+   "locations": [],
+   "description": "The `_checkLoanIsHealthy` function is used in the `V3Vault` to assess a user’s given position and determine the health factor of the loan. As there is no safety buffer when checking the health factor of a given position, users could be subject to a negative health factor if there are minor movements in the market which could result in liquidation or in the worst case scenario, an attacker could force a liquidation on a user and profit by sinking their position in the Uniswap pool.\n\n### Vulnerability Details\n\nThe `_checkLoanIsHealthy` function holds the implementation to check if a users position is healthy and will return false if the position not able to be liquidated by obtaining the full value of the collateral inclusive of fees through the oracle by the `tokenId` . The `collateralValue` is then calculated from `_calculateTokenCollateralFactorX32` . Finally, we return whether the `collateralValue` is greater than or equal to the debt requested:\n\nHowever, the issue in the code is that the the start of the liquidation threshold (I.E. 85%) is supposed to be greater than the loan to value ratio (I.E. 80%) to create some breathing room for the user and reduce the risk of the protocol incurring bad debt.\n\n### Impact\n\nBorrowers of the protocol may be unfairly liquidated due to minor movements in the market when taking out the max loan. In the worst case scenario, a user could be subject to a forced liquidation by the attacker (a malicious user or a bot) for profit.\n\n### Proof of ",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/363"
+  },
+  {
+   "id": "M-12",
+   "severity": "medium",
+   "title": "Wrong global lending limit check in `_deposit` function",
+   "locations": [],
+   "description": "The `_deposit` function is invoked in both the `deposit` and `mint` functions when a user wants to lend assets. This function is intended to ensure that the total amount of assets lent does not exceed the protocol limit `globalLendLimit`.\n\nIn the provided code snippet, the `_deposit` function checks the `totalSupply()` against the `globalLendLimit` limit. However, `totalSupply()` represents the lenders' share amount and does not represent the actual asset amount lent. It must first be converted to assets using the `_convertToAssets` function.\n\nThis mistake is evident because in the `maxDeposit` function, the correct check is implemented:\n\nBecause the `_deposit` function performs the wrong check, it will allow more assets to be lent in the protocol. This is due to the fact that the lending exchange rate `lastLendExchangeRateX96` will be greater than 1 (due to interest accrual), and so we will always have `totalSupply() < _convertToAssets(totalSupply(), lendExchangeRateX96, Math.Rounding.Up)`. The only case this might not hold is when there is a significant bad debt after liquidation, which would not occur under normal circumstances.\n\n### Impact\n\nIncorrect global lending checking in the `_deposit` function will result in more assets being lent than allowed by the protocol.\n\n### Tools Used\n\nVS Code\n\n### Recommended Mitigation\n\nTo address this issue, the `totalSupply()` must be converted to an asset amount before checking it against `globalLendLimit`, as is done in the `maxDeposi",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/324"
+  },
+  {
+   "id": "M-13",
+   "severity": "medium",
+   "title": "User might execute `PositionToken` of token set by previous token owner",
+   "locations": [
+    {
+     "file": "src/transformers/AutoRange.sol",
+     "start_line": 276,
+     "end_line": 297
+    },
+    {
+     "file": "src/transformers/AutoRange.sol",
+     "start_line": 111,
+     "end_line": 116
+    }
+   ],
+   "description": "The `AutoRange.configToken()` function updates the state variable `positionConfigs` for a `tokenId` and callable by the owner of the `tokenId`. However, in the call to `AutoRange.execute()`, the state variable `positionConfigs` for the `tokenId` is used in setting the local variable `PositionConfig memory config` without any further check to ensure the config has been set by the current owner of the `tokenId`.\n\nThis in some way could affect the swapcall on the token position such that the protocol does not receive any incentive.\n\n### Proof of Concept\n\n1. Alice is an operator and owns token 1 and sets the `configToken()` to configure token to be used before calling `executeWithVault()`.\n\n`positionConfigs` state variable for `tokenId` is set in `configToken()` by token owner:\n\n    function configToken(uint256 tokenId, address vault, PositionConfig calldata config) external {\n            _validateOwner(tokenId, vault);\n\n            // lower tick must be always below or equal to upper tick - if they are equal - range adjustment is deactivated\n            if (config.lowerTickDelta > config.upperTickDelta) {\n                revert InvalidConfig();\n            }\n\n            positionConfigs[tokenId] = config;\n\n2. After a while and eventually Alice no longer has any position on token and transfers the token to Bob.\n\n3. Bob is another operator and calls `executeWithVault()`; the calls happen using the old token config set by Alice.\n\n`positionConfigs`\\[`tokenId`] set by a previous `tok",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/256"
+  },
+  {
+   "id": "M-14",
+   "severity": "medium",
+   "title": "`V3Vault` is not ERC-4626 compliant",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 301,
+     "end_line": 309
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 312,
+     "end_line": 320
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 323,
+     "end_line": 326
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 329,
+     "end_line": 331
+    }
+   ],
+   "description": "### Impact\n\nProtocols that try to integrate with Revert Lend, expecting `V3Vault` to be ERC-4626 compliant, will multiple issues that may damage Revert Lend's brand and limit Revert Lend's growth in the market.\n\n### Proof of Concept\n\nAll official ERC-4626 requirements are on their official page. Non-compliant methods are listed below along with why they are not compliant and coded POCs demonstrating the issues.\n\n### `V3Vault::maxDeposit` and `V3Vault::maxMint`\n\nAs specified in ERC-4626, both `maxDeposit` and `maxMint` must return the maximum amount that would allow to be used and not cause a revert. Also, if the deposits or mints are disabled at current moment, it MUST return `0`.\n\n### `ERC4626::maxDeposit` Non-compliant requirements\n\n> MUST return the maximum amount of assets `deposit` would allow to be deposited for `receiver` and **not cause a revert**, which MUST NOT be higher than the actual maximum that would be accepted (it should underestimate if necessary).\n\n> MUST factor in both global and user-specific limits, like if deposits are entirely disabled (even temporarily) it **MUST return 0**.\n\n### `ERC4626::maxMint` Non-compliant requirements\n\n> MUST return the maximum amount of shares `mint` would allow to be deposited to `receiver` and **not cause a revert**, which MUST NOT be higher than the actual maximum that would be accepted (it should underestimate if necessary).\n\n> MUST factor in both global and user-specific limits, like if mints are entirely disabled (even t",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/249"
+  },
+  {
+   "id": "M-15",
+   "severity": "medium",
+   "title": "Users' newly created positions can be prematurely closed and removed from the vault directly after they are created",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 446,
+     "end_line": 448
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1297,
+     "end_line": 1301
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 954,
+     "end_line": 954
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1077,
+     "end_line": 1083
+    }
+   ],
+   "description": "A user can create a position by calling the `create` function or by simply sending the NFT to the vault via `safeTransferFrom`. Both of those methods will trigger the `V3Vault::onERC721Received` function:\n\nV3Vault::onERC721Received\n\nThe loan for this position (`loans[tokenId]`) is instantiated with `0` debt and the NFT is added to storage:\n\nV3Vault::\\_addTokenToOwner\n\nAt this point, the user has only instantiated their position and has not borrowed against it, meaning the position's debt is `0`. Additionally, the `V3Vault::_repay` function does not require the `amount` to repay a position's debt to be non-zero. Thus, the following will occur when a malicious actor repays the non-existent debt of the newly created position with `0` value:\n\nV3Vault::\\_repay\n\nAs we can see above, repaying an empty position with `0` amount will result in the protocol believing that the loan is being fully repaid (see line 1004). Therefore, the `_cleanupLoan` internal function will be invoked, which will remove the position from storage and send the NFT back to the user:\n\nV3Vault::\\_cleanupLoan\n\nSince the user's NFT is no longer in the vault, any attempts by the user to borrow against the prematurely removed position will result in a revert since the position is now non-existent.\n\n### Impact\n\nUsers' newly created positions can be prematurely removed from the vault before the users can borrow against that position. This would result in the user wasting gas as they attempt to borrow against a non-ex",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/232"
+  },
+  {
+   "id": "M-16",
+   "severity": "medium",
+   "title": "Repayments and liquidations can be forced to revert by an attacker that repays minuscule amount of shares",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 696,
+     "end_line": 698
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 973,
+     "end_line": 975
+    }
+   ],
+   "description": "### Impact\n\nAt the moment, both `repay` and `liquidate` calls will fail if the amount of shares that the transaction attempts to repay exceeds the outstanding debt shares of the position, with `RepayExceedsDebt` and `DebtChanged` errors respectively.\n\nThis enables an attacker to keep repaying very small amounts, such as 1 share, of the debt, causing user/liquidator transactions to fail.\n\nThe attack exposes risks for users who are close to the liquidation theshold from increasing their position's health, and also from self-liquidating their positions once they're already below the threshold.\n\n### Proof of Concept\n\n### Recommended Mitigation Steps\n\nAllow to attempt to repay an unlimited amount of shares. Send back to the user tokens that were not required for the full repayment.\n\n### Assessed type\n\nDoS\n\n**kalinbas (Revert) confirmed**\n\n**ronnyx2017 (judge) commented:**\n > The attack vector includes MEV as a necessary condition.\n\n**Revert mitigated:**\n> Fixed here and here.\n\n**Status:** Mitigation Confirmed. Full details in reports from b0g0, thank_you and ktg.\n\n***",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/222"
+  },
+  {
+   "id": "M-17",
+   "severity": "medium",
+   "title": "`AutoExit` could receive a reward calculated from the entire position's fund even if `onlyFee` is true in `AutoExit.execute()`",
+   "locations": [
+    {
+     "file": "src/automators/AutoExit.sol",
+     "start_line": 100,
+     "end_line": 214
+    },
+    {
+     "file": "src/automators/Automator.sol",
+     "start_line": 193,
+     "end_line": 215
+    },
+    {
+     "file": "src/automators/AutoExit.sol",
+     "start_line": 155,
+     "end_line": 155
+    },
+    {
+     "file": "src/automators/Automator.sol",
+     "start_line": 208,
+     "end_line": 208
+    },
+    {
+     "file": "src/automators/Automator.sol",
+     "start_line": 202,
+     "end_line": 202
+    }
+   ],
+   "description": "### Impact\n\nThe owner of the NFT could end up paying more rewards to `AutoExit` than anticipated when `onlyFee` is set to true.\n\n### Proof of Concept\n\nAs seen at `L208`, `feeAmount` represents the uncollected fees excluding assets from the current liquidity. However, it includes the `owed` amount, which comprises uncollected assets not just from fees but also from `nonfungiblePositionManager.decreaseLiquidity()` called earlier at `L202`. If the owner has already executed `nonfungiblePositionManager.decreaseLiquidity()`, the uncollected assets would consist of some assets withdrawn from their liquidity, possibly a significant portion. This implies that `onlyFee` configuration is not functioning effectively.\n\nHere is a simple scenario to highlight this issue:\n\n1. The owner invokes `nonfungiblePositionManager.approve(address(autoExit), NFT)` and sets `onlyFee` to true.\n2. The owner then calls `nonfungiblePositionManager.decreaseLiquidity()` to withdraw the majority of their liquidity..\n3. Subsequently, an operator calls `autoExit.execute()` and receives more rewards than anticipated.\n\n### Recommended Mitigation Steps\n\nIn `Automator._decreaseFullLiquidityAndCollect()`, `feeAmount0, feeAmount1` must only include the amount calculated from the `feeGrowthInside` of UniswapV3 position.\n\n**mariorz (Revert) acknowledged, but disagreed with severity and commented:**\n > Don't believe this should be a \"high risk\".\n> 1. Users calling `decreaseLiquidity` without calling collect is possible ",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/216"
+  },
+  {
+   "id": "M-18",
+   "severity": "medium",
+   "title": "Users cannot stop loss in AutoRange and AutoExit",
+   "locations": [
+    {
+     "file": "src/automators/Automator.sol",
+     "start_line": 151,
+     "end_line": 153
+    },
+    {
+     "file": "src/automators/AutoExit.sol",
+     "start_line": 162,
+     "end_line": 169
+    },
+    {
+     "file": "src/transformers/AutoRange.sol",
+     "start_line": 157,
+     "end_line": 164
+    }
+   ],
+   "description": "### Impact\n\n- Users cannot stop loss in AutoRange and AutoExit, resulting in huge loss.\n- Users cannot withdraw their tokens and cut loss even when they choose no swap option.\n\n### Proof of Concept\n\nContract `AutoRange` and `AutoExit` both inherits contract `Automator` and uses its function `_validateSwap`:\n\nThe function will revert if the difference between current tick and twap tick `>` `maxTickDifference`. Currently, `maxTickDifference` must `<= 200` as you can see in function `setTWAPConfig`:\n\n`MAX_TWAP_TICK_DIFFERENCE` = 200.\n\nIf for example, `maxTWAPTickDifference` = 100, then the function will revert if price difference `= 1.0001 * 100 = 1%`. This will prevent users of `AutoExit` and `AutoRange` from stopping their loss in case the market drops `>` 1%.\n\nLets take an example:\n\n- Alice chooses `AutoRange` transformer.\n- Then `AutoRange.execute` is called with `amountIn` = 0, according to the comment in `AutoRange.ExecuteParams` struct, then if `amountIn` = 0, it means no swap:\n\n- In case of no swap, Alice just wants to withdraw her tokens and cut loss.\n- However, after `AutoRange` has called `_decreaseFullLiquidityAndCollect` to withdraw tokens for Alice, `AutoRange` still call `_validateSwap` to check (although `amountIn` is set to `0` - meaning no swap):\n\n- If (`currentTick` - `twapTick`) `> 100` (meaning 1% price difference), then the transaction will revert and the operator failed to stop Alice's loss.\n- Alice has to wait when the condition (`currentTick` - `twapTick",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/202"
+  },
+  {
+   "id": "M-19",
+   "severity": "medium",
+   "title": "`V3Oracle` susceptible to price manipulation",
+   "locations": [
+    {
+     "file": "src/V3Oracle.sol",
+     "start_line": 102,
+     "end_line": 102
+    },
+    {
+     "file": "src/V3Oracle.sol",
+     "start_line": 395,
+     "end_line": 395
+    },
+    {
+     "file": "src/V3Oracle.sol",
+     "start_line": 426,
+     "end_line": 426
+    }
+   ],
+   "description": "`V3Oracle::getValue()` is used to calculate the value of a position. The value is the product of the `oracle price * the amounts held in the position`. Price manipulation is prevented by checking for differences between Chainlink oracle and Uniswap TWAP.\n\nHowever, the amounts (`amount0` and `amount1`) of the tokens in the position are calculated based on the current pool price (`pool.spot0()`), which means they can be manipulated. Since the value of the total position is calculated from `amount0` and `amount1` it can be manipulated as well.\n\n### Proof of Concept\n\nInvoking `V3Oracle::getValue()` first calls the `getPositionBreakdown()` to calculate the `amount0` and `amount1` of the tokens in the position based on spot price:\n\n     (address token0, address token1, uint24 fee,, uint256 amount0, uint256 amount1, uint256 fees0, uint256 fees1) =\n                getPositionBreakdown(tokenId);\n\nUnder the hood this calls `_initializeState()` which gets the current price in the pool: \n\n    (state.sqrtPriceX96, state.tick,,,,,) = state.pool.slot0();\n\nBased on this value the `amount0` and `amount1` (returned from `getPositionBreakdown()` are deduced:\n\n    function _getAmounts(PositionState memory state)\n            internal\n            view\n            returns (uint256 amount0, uint256 amount1, uint128 fees0, uint128 fees1)\n        {\n            if (state.liquidity > 0) {\n           ....\n                (amount0, amount1) = LiquidityAmounts.getAmountsForLiquidity(\n                    st",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/175"
+  },
+  {
+   "id": "M-20",
+   "severity": "medium",
+   "title": "Tokens can't be removed as a collateral without breaking liquidations and other core functions",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 856,
+     "end_line": 866
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1197,
+     "end_line": 1202
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1270,
+     "end_line": 1278
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 702,
+     "end_line": 703
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1090,
+     "end_line": 1120
+    }
+   ],
+   "description": "### Impact\n\nThe core mechanism that Revert utilizes to prevent arbitrary tokens to be utilized as collateral is by the default setting of the `collateralFactor`. Since the `collateralFactor` for all tokens (besides the ones approved for usage in the system, and set by admins) is `0`, that means that no one can borrow against a collateral which hasn't been approved.\n\nThe problem arises when admins would want a collateral removed from the system. There would be multiple reasons as to why this might be the case:\n\n- The underlying collateral has become too volatile.\n- The DAO in charge of Revert protocol decides to remove it as a collateral.\n- There has been some kind of a change in the mechanics of how that token operates and Revert wants it removed (e.g. upgradeable tokens, most-popular examples include USDC/USDT).\n\nThe only way in which this could be performed is to set the `collateralFactor` back to `0`, but this would break core mechanics such as liquidations.\n\n### Proof of Concept\n\nAll approved collateral which admins decided should be utilized inside of the protocol is introduced by increasing the `collateralFactor` through `setTokenConfig()`:\n\n     function setTokenConfig(address token, uint32 collateralFactorX32, uint32 collateralValueLimitFactorX32)\n            external\n            onlyOwner\n        {\n            if (collateralFactorX32 > MAX_COLLATERAL_FACTOR_X32) {\n                revert CollateralFactorExceedsMax();\n            }\n            tokenConfigs[token].colla",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/158"
+  },
+  {
+   "id": "M-21",
+   "severity": "medium",
+   "title": "Dangerous use of deadline parameter",
+   "locations": [
+    {
+     "file": "src/transformers/AutoCompound.sol",
+     "start_line": 159,
+     "end_line": 172
+    },
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1032,
+     "end_line": 1074
+    },
+    {
+     "file": "src/transformers/LeverageTransformer.sol",
+     "start_line": 82,
+     "end_line": 82
+    },
+    {
+     "file": "src/transformers/V3Utils.sol",
+     "start_line": 768,
+     "end_line": 768
+    }
+   ],
+   "description": "### Vulnerability details\n\nThe protocol is using `block.timestamp` as the `deadline` argument while interacting with the Uniswap NFT Position Manager, which completely defeats the purpose of using a deadline.\n\nActions in the Uniswap `NonfungiblePositionManager` contract are protected by a deadline parameter to limit the execution of pending transactions. Functions that modify the liquidity of the pool check this parameter against the current block timestamp in order to discard expired actions.\n\nThese interactions with the Uniswap position are present throughout the code base, in particular and not only in the functions: `V3Utils::_swapAndMint`, `Automator::_decreaseFullLiquidityAndCollect`, `LeverageTransformer::leverageUp`. Those functions call their corresponding functions in the Uniswap Position Manager, providing the `deadline` argument with their own `deadline` argument.\n\nOn the other hand, `AutoCompound::execute` and `V3Vault::_sendPositionValue` functions provide `block.timestamp` as the argument for the `deadline` parameter in their call to the corresponding underlying Uniswap `NonfungiblePositionManager` contract.\n\nUsing `block.timestamp` as the deadline is effectively a no-operation that has no effect nor protection. Since `block.timestamp` will take the timestamp value when the transaction gets mined, the check will end up comparing `block.timestamp` against the same value (see here).\n\n### Impact\n\nFailure to provide a proper deadline value enables pending transacti",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/147"
+  },
+  {
+   "id": "M-22",
+   "severity": "medium",
+   "title": "`dailyDebtIncreaseLimitLeft` is not updated in `liquidate()`",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 685,
+     "end_line": 757
+    }
+   ],
+   "description": "On days with a significant number of liquidated positions, particularly when the asset quantity is substantial, there will be an excess of assets available in the vault that cannot be borrowed; thereby, causing a drastic decrease in the utilization rate.\n\nThis also contradicts what was stated in the `repay()` function, which asserts that repaid amounts should be borrowed again. Liquidation is also a form of repayment:\n\n### Proof of Concept\n\n`dailyDebyIncreaseLimitLeft` was not increamented in `liquidate()`, see here.\n\n### Recommended Mitigation Steps\n\nInclude `dailyDebyIncreaseLimitLeft` increment in `liquidate()`.\n\n### Assessed type\n\nContext\n\n**kalinbas (Revert) confirmed**\n\n**Revert mitigated:**\n> Fixed here.\n\n**Status:** Mitigation Confirmed. Full details in reports from thank_you, b0g0 and ktg.\n\n***",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/140"
+  },
+  {
+   "id": "M-23",
+   "severity": "medium",
+   "title": "`AutoRange` execution can be front-ran to avoid protocol fee, causing loss for protocol",
+   "locations": [
+    {
+     "file": "src/transformers/AutoRange.sol",
+     "start_line": 62,
+     "end_line": 62
+    }
+   ],
+   "description": "When users configure their NFT within the `AutoRange` contract, they have 2 options for fee-handling:\n\n1. Protocol takes 0.15% of the entire position size.\n2. Protocol takes a higher fee of 2%, but only from the position's collected fees.\n\nThe user sets `PositionConfig.onlyFees=false` for the first option, and `onlyFees=true` for the second option. When an operator calls the `AutoRange.execute()` function, they set the reward parameter `rewardX64` based on the user's `PositionConfig`.\n\nHowever, the execution can be front-ran by the user. They can change the `onlyFees` boolean, which changes the fee handling logic, while the `rewardX64` parameter set by the operator is unchanged.\n\nThe user can exploit this to their advantage by initially setting `onlyFees` to false, so that the operator will call the function with only 0.15% reward percentage. But when the operator sends their transaction, the user front-runs it by changing `onlyFees` to true. Now, the protocol only gets 0.15% of the fees collected when they initially intended to collect 0.15% of the entire position.\n\n### Impact\n\nThe cost of executing the swap is likely to exceed the fees obtained (since expected fee is 0.15% of entire position, but only 0.15% of fees are obtained). This leads to loss of funds for the protocol.\n\n> Note: this has been submitted as only a medium severity issue since the protocol's off-chain operator logic can simply blacklist such users once they have performed the exploit.\n\n### Proof of Concept",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/110"
+  },
+  {
+   "id": "M-24",
+   "severity": "medium",
+   "title": "Incorrect liquidation fee calculation during underwater liquidation, disincentivizing liquidators to participate",
+   "locations": [
+    {
+     "file": "src/V3Vault.sol",
+     "start_line": 1112,
+     "end_line": 1119
+    }
+   ],
+   "description": "As stated in the Revert Lend Whitepaper, the liquidation fee for underwater positions is supposed to be 10% of the debt. However, the code within `V3Vault::_calculateLiquidation` (shown below) calculates the liquidation fee as 10% of the `fullValue` rather than 10% of the `debt`.\n\n> Note: `fullValue * (Q32 - MAX_LIQUIDATION_PENALTY_X32) / Q32;` is equivalent to `fullValue * 90%`.\n\nThe code snippet is here.\n\n### Impact\n\nAs the `fullValue` decreases below `debt` (since the position is underwater), liquidators are less-and-less incentivised to liquidate the position. This is because as `fullValue` decreases, the liquidation fee (10% of `fullValue`) also decreases.\n\nThis goes against the protocol's intention (stated in the whitepaper) that the liquidation fee will be fixed at 10% of the debt for underwater positions, breaking core protocol functionality.\n\n### Proof of Concept\n\nCode snippet from `V3Vault._calculateLiquidation`.\n\n### Recommended Mitigation Steps\n\nEnsure that the liquidation fee is equal to 10% of the debt. Make the following changes in `V3Vault::_calculateLiquidation()`:\n\n### Assessed type\n\nError\n\n**kalinbas (Revert) confirmed, but disagreed with severity and commented:**\n > Low severity.\n\n**ronnyx2017 (judge) decreased severity to Medium and commented:**\n > According to the C4 rules, Medium is appropriate, as this disrupts certain designs in the economic model.\n\n**Revert mitigated:**\n> PR here - fixed calculation.\n\n**Status:** Mitigation Confirmed. Full details in",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/53"
+  },
+  {
+   "id": "M-25",
+   "severity": "medium",
+   "title": "Asymmetric calculation of price difference",
+   "locations": [],
+   "description": "Price difference is calculated in 2 ways depending on whether `price > verified price` or not.\n\nIf `price > verified price`, this is the equation:\n\n    (price - verified price) / price\n\nOtherwise price is calculated with this equation:\n\n    (verified price - price) / verified price\n\nWhen the 2 equations above are graphed with `price = horizontal axis`, we get 2 different curves, see here.\n\nThe first equation produces a asymptotic curve (shown in red). The second equation produces a linear curve (shown in green). Therefore, the rate at which the price difference changes is different depending on whether `price > verified price` or not.\n\n### Example\n\nPrice difference of `+1` or `-1` from `verified price` are not symmetric:\n\n```python",
+   "url": "https://github.com/code-423n4/2024-03-revert-lend-findings/issues/10"
+  }
+ ],
+ "notes": ""
+}

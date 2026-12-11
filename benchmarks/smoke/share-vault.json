@@ -1,0 +1,45 @@
+{
+ "id": "smoke-share-vault",
+ "source": "share-vault",
+ "tier": "starter",
+ "reference": "Hand-written test case with planted bugs",
+ "findings": [
+  {
+   "id": "H-01",
+   "severity": "high",
+   "title": "First depositor can inflate the share price by donating assets and steal later deposits",
+   "locations": [
+    {
+     "file": "src/ShareVault.sol",
+     "contract": "ShareVault",
+     "function": "deposit",
+     "start_line": 35,
+     "end_line": 40
+    },
+    {
+     "file": "src/ShareVault.sol",
+     "contract": "ShareVault",
+     "function": "convertToShares",
+     "start_line": 25,
+     "end_line": 28
+    }
+   ],
+   "description": "totalAssets uses the raw token balance and there are no virtual shares or minimum deposit. The first depositor deposits 1 wei, donates a large amount directly to the vault, and later depositors' shares round down to zero, so the attacker redeems their assets."
+  },
+  {
+   "id": "H-02",
+   "severity": "high",
+   "title": "withdraw rounds the shares burned down, letting users take assets without burning shares",
+   "locations": [
+    {
+     "file": "src/ShareVault.sol",
+     "contract": "ShareVault",
+     "function": "withdraw",
+     "start_line": 43,
+     "end_line": 48
+    }
+   ],
+   "description": "withdraw computes shares = assets * totalShares / totalAssets rounded down. When the share price is above one, a user can withdraw small amounts that burn zero shares, repeatedly draining assets that belong to other holders."
+  }
+ ]
+}
