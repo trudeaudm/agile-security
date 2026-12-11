@@ -47,6 +47,10 @@ benchmarks/            smoke suite and 18 past Code4rena contests (see benchmark
 tests/
 ```
 
+The engine reads its key from `AGILE_ANTHROPIC_API_KEY`, falling back to `ANTHROPIC_API_KEY`, and
+talks to `https://api.anthropic.com` unless `AGILE_ANTHROPIC_BASE_URL` says otherwise. It ignores
+`ANTHROPIC_BASE_URL` on purpose, because hosts such as Claude Code set it for their own traffic.
+
 ## Getting started
 
 ```bash

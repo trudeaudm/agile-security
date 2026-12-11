@@ -50,7 +50,7 @@ def cmd_static(args: argparse.Namespace) -> int:
 
 
 def cmd_hunt(args: argparse.Namespace) -> int:
-    """Intake, static analysis, context, hunters and triage. Needs ANTHROPIC_API_KEY."""
+    """Intake, static analysis, context, hunters and triage. Needs ANTHROPIC_API_KEY (or AGILE_ANTHROPIC_API_KEY)."""
     from .agents.codetools import CodeBase
     from .agents.context import build_system_model
     from .agents.hunter import run_hunters
@@ -193,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     common(sp)
     sp.set_defaults(func=cmd_static)
 
-    sp = sub.add_parser("hunt", help="run the AI hunters and triage (needs ANTHROPIC_API_KEY)")
+    sp = sub.add_parser("hunt", help="run the AI hunters and triage (needs ANTHROPIC_API_KEY or AGILE_ANTHROPIC_API_KEY)")
     common(sp)
     sp.add_argument("--tier", default="starter")
     sp.set_defaults(func=cmd_hunt)

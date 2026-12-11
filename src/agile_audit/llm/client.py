@@ -7,6 +7,7 @@ scripted fake without touching agent code.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -79,13 +80,28 @@ class CallLog:
             f.write(json.dumps(record, default=str) + "\n")
 
 
+def api_key_from_env() -> str | None:
+    """The engine's Claude API key.
+
+    AGILE_ANTHROPIC_API_KEY wins over ANTHROPIC_API_KEY: some hosts (Claude Code cloud
+    sessions among them) manage ANTHROPIC_* variables for their own use and do not pass
+    them through, so the engine can be given its key under its own name.
+    """
+    return os.environ.get("AGILE_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+
+
 class AnthropicLLM:
     def __init__(self, budget: Budget, log: CallLog | None = None, client: Any = None):
         import anthropic
 
         self.budget = budget
         self.log = log or CallLog(None)
-        self.client = client or anthropic.Anthropic(max_retries=4, timeout=600)
+        self.client = client or anthropic.Anthropic(
+            api_key=api_key_from_env(),
+            base_url=os.environ.get("AGILE_ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+            max_retries=4,
+            timeout=600,
+        )
 
     def complete(
         self,
