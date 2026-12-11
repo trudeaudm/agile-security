@@ -94,6 +94,28 @@ def test_poc_confirmed_by_independent_verifier(prepared, fixtures, tmp_path):
 
 
 @requires_docker
+def test_passing_poc_is_verified_when_agent_stops_without_submitting(prepared, fixtures, tmp_path):
+    # Seen live: the model declined (stop_reason "refusal") right after its test passed.
+    from agile_audit.sandbox import DockerSandbox
+
+    info, ws = prepared
+    source = (fixtures / "pocs" / "reentrancy.t.sol").read_text()
+
+    def responder(call):
+        n = len(call["messages"])
+        if n == 1:
+            return reply(tool_use("write_test", content=source))
+        if n == 3:
+            return reply(tool_use("run_test"))
+        return reply(stop_reason="refusal")
+
+    llm = ScriptedLLM({"poc": responder})
+    f = make_finding()
+    run_pocs(llm, [f], info, load_tier("starter"), {}, ws, tmp_path / "scratch", DockerSandbox)
+    assert f.verified and f.evidence == Evidence.CONFIRMED
+
+
+@requires_docker
 def test_claimed_but_failing_poc_is_unconfirmed(prepared, fixtures, tmp_path):
     from agile_audit.sandbox import DockerSandbox
 

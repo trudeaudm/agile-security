@@ -62,6 +62,7 @@ class PocAgent:
         self.last_pass = False
         self.source: str | None = None
         self.outcome = "gave_up"
+        self.submitted = False
         self.explanation = ""
         self.last_output = ""
 
@@ -87,6 +88,7 @@ class PocAgent:
 
     def _submit(self, inp: dict[str, Any]) -> str:
         self.outcome = inp["outcome"]
+        self.submitted = True
         self.explanation = inp["explanation"]
         return "Submitted."
 
@@ -160,7 +162,11 @@ def run_pocs(
         except Exception as e:  # one failed attempt must not stop the job
             log.warning("poc agent for %s failed: %s", f.id, e)
         f.poc_code = agent.source
-        claimed = agent.outcome == "confirmed" and agent.last_pass and agent.source
+        # A run can end without a submit (a refusal, the turn or time limit) right after the
+        # test passed. The verifier and critic judge the test, so a passing test still goes
+        # to them unless the agent itself said the bug is not exploitable.
+        said_yes = agent.outcome == "confirmed" or not agent.submitted
+        claimed = said_yes and agent.last_pass and agent.source
         verified = False
         output = agent.last_output
         if claimed:
