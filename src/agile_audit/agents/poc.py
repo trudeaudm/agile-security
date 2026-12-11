@@ -18,7 +18,7 @@ from ..verify import run_forge_test, verify_poc
 from ..workspace import POC_DIR, clone_workspace
 from .codetools import CodeBase
 from .common import format_model, system_blocks
-from .loop import Tool, run_agent
+from .loop import AgentRun, Tool, run_agent
 from .prompts import POC_TASK
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,7 @@ class PocAgent:
         self.submitted = False
         self.explanation = ""
         self.last_output = ""
+        self.run_info: AgentRun | None = None
 
     def _write(self, inp: dict[str, Any]) -> str:
         self.source = inp["content"]
@@ -123,7 +124,7 @@ class PocAgent:
             test_path=self.test_rel,
             max_runs=self.max_runs,
         )
-        run_agent(
+        self.run_info = run_agent(
             self.llm,
             tag=f"poc:{self.finding.id}",
             model=self.tier.models.poc,
@@ -132,6 +133,7 @@ class PocAgent:
             tools=tools,
             max_turns=self.max_runs * 3 + 6,
             effort="high",
+            fallback_model=self.tier.models.poc_fallback,
         )
 
 
@@ -181,6 +183,8 @@ def run_pocs(
             passed=verified,
             attempts=agent.runs,
             output_tail=output[-3000:],
+            models=agent.run_info.models if agent.run_info else [],
+            declines=agent.run_info.declines if agent.run_info else [],
         )
         f.verified = verified
         if verified:

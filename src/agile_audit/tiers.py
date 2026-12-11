@@ -21,6 +21,8 @@ class Models(BaseModel):
     hunter: str
     triage: str
     poc: str
+    # Used when the poc model declines a turn and the API's own fallback did not take over.
+    poc_fallback: str | None = None
     critic: str
     report: str
 

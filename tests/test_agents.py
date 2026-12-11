@@ -188,3 +188,68 @@ def test_context_and_triage(code):
         "slither:reentrancy-eth",
     ]
     assert f.id.startswith("F-") and dropped[0]["reason"] == "duplicate"
+
+
+def _as(resp, model):
+    resp.model = model
+    return resp
+
+
+def test_declined_turn_is_retried_once_on_the_fallback_model():
+    done = Tool("submit", "finish", {"x": {"type": "string"}}, lambda d: "ok", ends_turn=True)
+
+    def responder(call):
+        if call["model"] == "primary":
+            r = reply(stop_reason="refusal")
+            r.refusal_category = "cyber"
+            return _as(r, "primary")
+        return _as(reply(tool_use("submit", x="y")), call["model"])
+
+    llm = ScriptedLLM({"t": responder})
+    run = run_agent(
+        llm,
+        tag="t",
+        model="primary",
+        system="s",
+        task="go",
+        tools=[done],
+        max_turns=5,
+        fallback_model="backup",
+    )
+    assert run.stop == "done" and run.models == ["backup"] and run.fell_back
+    assert run.declines == [
+        {
+            "turn": 1,
+            "model": "primary",
+            "category": "cyber",
+            "rescued_by": "backup",
+            "how": "client",
+        }
+    ]
+    # The refused turn is not kept in the conversation.
+    assert [m["role"] for m in run.messages] == ["user", "assistant", "user"]
+
+
+def test_server_fallback_is_recorded_and_unrescued_refusal_stops():
+    def responder(call):
+        n = len(call["messages"])
+        if n == 1:
+            r = _as(reply(tool_use("noop")), "backup")
+            r.fallbacks = [{"from": "primary", "to": "backup", "category": "cyber"}]
+            return r
+        return _as(reply(stop_reason="refusal"), "backup")
+
+    noop = Tool("noop", "nothing", {}, lambda d: "ok")
+    llm = ScriptedLLM({"t": responder})
+    run = run_agent(
+        llm,
+        tag="t",
+        model="primary",
+        system="s",
+        task="go",
+        tools=[noop],
+        max_turns=5,
+        fallback_model="backup",
+    )
+    assert run.stop == "refusal"
+    assert [d["how"] for d in run.declines] == ["server", None]

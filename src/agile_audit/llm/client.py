@@ -37,6 +37,9 @@ class LLMResponse:
     stop_reason: str
     model: str
     usage: Usage = field(default_factory=Usage)
+    # Server-side fallbacks this turn: {"from": model, "to": model, "category": str | None}.
+    fallbacks: list[dict[str, Any]] = field(default_factory=list)
+    refusal_category: str | None = None  # set when stop_reason is "refusal"
 
     @property
     def text(self) -> str:
@@ -154,12 +157,26 @@ class AnthropicLLM:
         )
         self.budget.charge(usage.cost_usd, tag)
         content = [b.to_dict() for b in resp.content]
+        fallbacks = [
+            {
+                "from": (b.get("from") or {}).get("model"),
+                "to": (b.get("to") or {}).get("model"),
+                "category": (b.get("trigger") or {}).get("category"),
+            }
+            for b in content
+            if b.get("type") == "fallback"
+        ]
+        details = getattr(resp, "stop_details", None)
+        refusal_category = getattr(details, "category", None) if details else None
         self.log.write(
             {
                 "tag": tag,
+                "requested_model": model,
                 "model": resp.model,
                 "request_id": getattr(resp, "_request_id", None),
                 "stop_reason": resp.stop_reason,
+                "refusal_category": refusal_category,
+                "fallbacks": fallbacks,
                 "usage": usage.__dict__,
                 "seconds": round(time.monotonic() - started, 2),
                 "messages_in": len(messages),
@@ -168,5 +185,10 @@ class AnthropicLLM:
             }
         )
         return LLMResponse(
-            content=content, stop_reason=resp.stop_reason or "", model=resp.model, usage=usage
+            content=content,
+            stop_reason=resp.stop_reason or "",
+            model=resp.model,
+            usage=usage,
+            fallbacks=fallbacks,
+            refusal_category=refusal_category,
         )

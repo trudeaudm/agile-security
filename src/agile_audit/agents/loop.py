@@ -7,11 +7,14 @@ tests in the sandbox), charges every call to the job budget, and stops at a turn
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..llm import LLM, BudgetExceeded, StageLimit
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -44,6 +47,14 @@ class AgentRun:
     stop: str = ""  # done, end_turn, max_turns, budget, time, refusal, max_tokens
     final_text: str = ""
     tool_calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    models: list[str] = field(default_factory=list)  # models that served turns, in order
+    # Every time a model declined: {"turn", "model", "category", "rescued_by", "how"}.
+    # how is "server" (the API's fallback), "client" (our retry on fallback_model) or None.
+    declines: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def fell_back(self) -> bool:
+        return any(d["rescued_by"] for d in self.declines)
 
 
 class ToolInputError(Exception):
@@ -71,7 +82,11 @@ def run_agent(
     max_turns: int,
     effort: str = "medium",
     wrap_up_at: int = 3,
+    fallback_model: str | None = None,
 ) -> AgentRun:
+    """Run the loop. When a turn is declined (stop_reason "refusal") and the API's own
+    fallback did not rescue it, the same request is sent once more on fallback_model, which
+    then serves the rest of the run. Every decline is recorded in run.declines."""
     by_name = {t.name: t for t in tools}
     schemas = [t.schema() for t in tools]
     run = AgentRun(messages=[{"role": "user", "content": task}])
@@ -89,8 +104,56 @@ def run_agent(
         except StageLimit as e:
             run.stop = "budget" if isinstance(e, BudgetExceeded) else "time"
             return run
+        for fb in resp.fallbacks:
+            run.declines.append(
+                {
+                    "turn": run.turns,
+                    "model": fb["from"],
+                    "category": fb["category"],
+                    "rescued_by": fb["to"],
+                    "how": "server",
+                }
+            )
+            log.warning(
+                "%s: %s declined (%s); the API's fallback %s continued",
+                tag,
+                fb["from"],
+                fb["category"],
+                fb["to"],
+            )
+        if resp.stop_reason == "refusal" and fallback_model and resp.model != fallback_model:
+            run.declines.append(
+                {
+                    "turn": run.turns,
+                    "model": resp.model,
+                    "category": resp.refusal_category,
+                    "rescued_by": fallback_model,
+                    "how": "client",
+                }
+            )
+            log.warning(
+                "%s: %s declined (%s); retrying the turn on %s",
+                tag,
+                resp.model,
+                resp.refusal_category,
+                fallback_model,
+            )
+            model = fallback_model
+            continue
+        if resp.model and resp.model not in run.models:
+            run.models.append(resp.model)
         run.messages.append({"role": "assistant", "content": resp.content})
         run.final_text = resp.text or run.final_text
+        if resp.stop_reason == "refusal":
+            run.declines.append(
+                {
+                    "turn": run.turns,
+                    "model": resp.model,
+                    "category": resp.refusal_category,
+                    "rescued_by": None,
+                    "how": None,
+                }
+            )
         if resp.stop_reason == "refusal" or (
             resp.stop_reason == "max_tokens" and not resp.tool_uses
         ):
